@@ -104,7 +104,7 @@ const STICKERS: StickerDef[] = [
   { C: S.Sparkle, cls: 'top-[30%] end-[20%] w-8 hidden md:block', depth: -30, r: 0, c: '#fff06a' },
   { C: S.Sparkle, cls: 'top-[12%] start-[30%] w-6 sm:w-7', depth: -20, r: 0, c: '#47b8ff', mobile: true },
   { C: S.Balloon, cls: 'bottom-[36%] start-[16%] w-12 hidden lg:block', depth: -160, r: 12, c: '#47b8ff' },
-  { C: S.Lollipop, cls: 'bottom-[10%] start-[24%] w-14 hidden lg:block', depth: -110, r: -16 },
+  { C: S.Lollipop, cls: 'bottom-[30%] end-[24%] w-12 hidden xl:block', depth: -110, r: -16 },
 ]
 
 function FloatingSticker({ s, i, scrollY }: { s: StickerDef; i: number; scrollY: MotionValue<number> }) {
@@ -206,7 +206,7 @@ export function Hero() {
   const Arrow = dir === 'rtl' ? ArrowLeft : ArrowRight
 
   return (
-    <section id="home" className="relative isolate overflow-hidden pt-[104px] pb-32 sm:pt-32 lg:pb-24">
+    <section id="home" className="relative isolate overflow-hidden pt-[104px] pb-32 sm:pt-32 lg:pt-28 lg:pb-24">
       {/* backdrop */}
       <div className="absolute inset-0 -z-10 bg-cream" />
       <motion.div className="absolute top-[30%] left-1/2 -z-10 aspect-square w-[220vmax] -translate-x-1/2 -translate-y-1/2" style={{ y: burstY }} aria-hidden>
@@ -230,7 +230,7 @@ export function Hero() {
           initial={{ opacity: 0, y: -12, scale: 0.9 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ delay: 0.2, type: 'spring', stiffness: 220, damping: 18 }}
-          className="pop-border shadow-pop-sm mt-6 inline-flex items-center gap-2 rounded-full bg-paper px-3.5 py-1.5 text-[13px] font-bold sm:mt-8 sm:text-sm"
+          className="pop-border shadow-pop-sm mt-6 inline-flex items-center gap-2 rounded-full bg-paper px-3.5 py-1.5 text-[13px] font-bold sm:mt-8 sm:text-sm lg:mt-6"
         >
           <span className="text-base leading-none">🎪</span>
           {t.hero.badge}
@@ -241,12 +241,12 @@ export function Hero() {
           initial={{ opacity: 0, scale: 0.6, rotate: -6 }}
           animate={{ opacity: 1, scale: 1, rotate: 0 }}
           transition={{ type: 'spring', stiffness: 120, damping: 12, delay: 0.25 }}
-          className="relative mt-5 w-[min(94vw,860px)] sm:mt-7"
+          className="relative mt-5 w-[min(94vw,860px)] sm:mt-7 lg:mt-5 lg:w-[min(58vw,740px)]"
         >
           <PaintLogo interactive className="w-full cursor-crosshair" resolution={0.55} scale={1.5} />
         </motion.div>
 
-        <h1 className="mt-5 font-display text-[clamp(2.1rem,8.6vw,4.6rem)] leading-[1.02] font-extrabold tracking-[-0.035em] sm:mt-7 rtl:leading-[1.3] rtl:tracking-normal">
+        <h1 className="mt-5 font-display text-[clamp(2.1rem,8.6vw,4.6rem)] leading-[1.02] font-extrabold tracking-[-0.035em] sm:mt-7 lg:mt-5 lg:text-[clamp(3rem,4.4vw,4.2rem)] rtl:leading-[1.3] rtl:tracking-normal">
           <span className="block">{t.hero.lineA}</span>
           <span className="block">
             {t.hero.lineB} <RotatingWord words={t.hero.words} />
@@ -262,11 +262,12 @@ export function Hero() {
           {t.hero.sub}
         </motion.p>
 
+        <div className="mt-6 flex w-full flex-col items-center gap-6 lg:mt-8 lg:max-w-[920px] lg:flex-row lg:items-center lg:justify-center lg:gap-8">
         <motion.div
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.8, duration: 0.7 }}
-          className="mt-6 grid w-full max-w-md grid-cols-2 gap-3"
+          className="grid w-full max-w-md grid-cols-2 gap-3 lg:max-w-[400px]"
         >
           <button onClick={() => scrollToId('events')} className="btn-pop h-14 bg-ink px-4 text-[1.02rem] text-paper">
             {t.hero.ctaEvents} <Arrow className="size-5" />
@@ -276,8 +277,9 @@ export function Hero() {
           </button>
         </motion.div>
 
-        <div className="mt-6 w-full max-w-md">
+        <div className="w-full max-w-md">
           <NextEventCard />
+        </div>
         </div>
       </div>
     </section>

@@ -160,16 +160,16 @@ export function Kids() {
         <SectionHeading kicker={t.kids.kicker} title={t.kids.title} sub={t.kids.sub} kickerColor="bg-sun" />
 
         {/* characters */}
-        <div className="pointer-events-none relative mx-auto mt-6 flex h-36 max-w-md items-end justify-center gap-4 sm:h-44">
+        <div className="pointer-events-none relative mx-auto mt-6 flex h-36 max-w-md items-end justify-center gap-4 sm:h-44 lg:h-56">
           <motion.div
-            className="w-28 origin-bottom sm:w-36"
+            className="w-28 origin-bottom sm:w-36 lg:w-44"
             animate={{ rotate: [-5, 5, -5], y: [0, -6, 0] }}
             transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
           >
             <Clown className="h-auto w-full" />
           </motion.div>
           <motion.div
-            className="w-24 origin-bottom sm:w-32"
+            className="w-24 origin-bottom sm:w-32 lg:w-40"
             animate={{ rotate: [4, -4, 4], y: [0, -10, 0] }}
             transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut', delay: 0.4 }}
           >
