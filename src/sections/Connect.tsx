@@ -1,0 +1,193 @@
+import { motion } from 'motion/react'
+import { useState } from 'react'
+import { toast } from 'sonner'
+import { ArrowUpRight, Check, Mail, Heart } from 'lucide-react'
+import * as Accordion from '@radix-ui/react-accordion'
+import { Plus } from 'lucide-react'
+import { useI18n } from '../lib/i18n'
+import { SectionHeading } from '../components/ui'
+import { BrandIcon, type Brand } from '../components/BrandIcon'
+import { SITE } from '../data/site'
+import { cn, mailtoUrl, whatsappUrl } from '../lib/utils'
+import { burstFromElement } from '../lib/hooks'
+import { Sparkle } from '../art/Stickers'
+
+const SOCIALS: Array<{ id: Brand; name: string; cls: string; handle: string; url: string }> = [
+  {
+    id: 'instagram',
+    name: 'Instagram',
+    cls: 'text-white [background:radial-gradient(circle_at_30%_110%,#ffd23f_0%,#ff7a1a_25%,#ff3c8e_50%,#c13584_70%,#7c4dff_100%)]',
+    ...SITE.socials.instagram,
+  },
+  { id: 'tiktok', name: 'TikTok', cls: 'bg-ink text-white', ...SITE.socials.tiktok },
+  { id: 'facebook', name: 'Facebook', cls: 'bg-[#0866ff] text-white', ...SITE.socials.facebook },
+  { id: 'youtube', name: 'YouTube', cls: 'bg-[#ff2a2a] text-white', ...SITE.socials.youtube },
+]
+
+function JoinCard() {
+  const { t } = useI18n()
+  const [name, setName] = useState('')
+  const [picked, setPicked] = useState<string[]>([])
+  const toggle = (o: string) => setPicked((p) => (p.includes(o) ? p.filter((x) => x !== o) : [...p, o]))
+  const submit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (!name.trim()) return
+    burstFromElement(e.currentTarget.querySelector('button[type=submit]'))
+    toast.success(t.connect.join.done)
+    window.open(whatsappUrl(t.connect.join.msg(name.trim(), (picked.length ? picked : t.connect.join.options.slice(0, 2)).join(', '))), '_blank', 'noopener')
+  }
+  return (
+    <form onSubmit={submit} className="card-pop relative overflow-hidden bg-lemon p-5 sm:p-7">
+      <Sparkle className="absolute -top-2 w-14 ltr:-right-2 rtl:-left-2" c="#ff8fc2" />
+      <div className="flex items-center gap-2">
+        <Heart className="size-6 fill-pink text-ink" />
+        <h3 className="font-display text-2xl font-extrabold sm:text-3xl">{t.connect.join.title}</h3>
+      </div>
+      <p className="mt-1.5 text-[15px] text-ink-soft">{t.connect.join.sub}</p>
+      <input
+        aria-label={t.connect.join.name}
+        placeholder={t.connect.join.name}
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        autoComplete="given-name"
+        required
+        className="mt-4 h-12 w-full rounded-2xl border-[2.5px] border-ink bg-paper px-4 text-[16px] font-medium outline-none placeholder:text-ink/40 focus:shadow-[4px_4px_0_#7c4dff]"
+      />
+      <div className="mt-4 text-[13px] font-bold text-ink-soft">{t.connect.join.interests}</div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {t.connect.join.options.map((o) => {
+          const on = picked.includes(o)
+          return (
+            <button
+              type="button"
+              key={o}
+              onClick={() => toggle(o)}
+              aria-pressed={on}
+              className={cn(
+                'flex h-10 items-center gap-1.5 rounded-full border-[2.5px] border-ink px-3.5 text-[14px] font-bold transition-all',
+                on ? 'bg-ink text-lemon' : 'bg-paper',
+              )}
+            >
+              {on && <Check className="size-4" strokeWidth={3} />}
+              {o}
+            </button>
+          )
+        })}
+      </div>
+      <button type="submit" className="btn-pop mt-5 h-13 w-full bg-pink py-3.5 text-[1.05rem] text-white">
+        <BrandIcon name="whatsapp" className="size-5" /> {t.connect.join.button}
+      </button>
+    </form>
+  )
+}
+
+export function Connect() {
+  const { t } = useI18n()
+  return (
+    <section id="connect" className="relative px-4 pt-20 pb-10 sm:pt-28">
+      <SectionHeading kicker={t.connect.kicker} title={t.connect.title} sub={t.connect.sub} kickerColor="bg-bubble" />
+      <div className="mx-auto mt-10 grid max-w-5xl gap-5 lg:grid-cols-[1fr_1fr]">
+        <ul className="grid grid-cols-2 gap-3.5">
+          {SOCIALS.map((s, i) => (
+            <motion.li
+              key={s.id}
+              initial={{ opacity: 0, y: 30, rotate: i % 2 ? 4 : -4 }}
+              whileInView={{ opacity: 1, y: 0, rotate: 0 }}
+              viewport={{ once: true }}
+              transition={{ type: 'spring', stiffness: 180, damping: 16, delay: i * 0.07 }}
+            >
+              <a
+                href={s.url}
+                target="_blank"
+                rel="noreferrer"
+                className={cn(
+                  'group card-pop relative flex aspect-square flex-col justify-between overflow-hidden p-4 transition-transform duration-300 ease-[var(--ease-bounce)] hover:-translate-y-1.5 hover:rotate-[-1.5deg] sm:aspect-[5/4]',
+                  s.cls,
+                )}
+              >
+                <div className="flex items-start justify-between">
+                  <BrandIcon name={s.id} className="size-9 transition-transform duration-500 group-hover:scale-110 group-hover:rotate-[-8deg] sm:size-11" />
+                  <span className="grid size-9 place-items-center rounded-full border-2 border-current/60 transition-transform group-hover:rotate-45">
+                    <ArrowUpRight className="size-4 rtl:-scale-x-100" />
+                  </span>
+                </div>
+                <div>
+                  <div className="font-display text-xl leading-tight font-extrabold sm:text-2xl">{s.name}</div>
+                  <div className="truncate text-[13px] font-semibold opacity-85" dir="ltr">
+                    {s.handle}
+                  </div>
+                </div>
+              </a>
+            </motion.li>
+          ))}
+        </ul>
+        <JoinCard />
+      </div>
+    </section>
+  )
+}
+
+export function Faq() {
+  const { t } = useI18n()
+  return (
+    <section id="faq" className="relative px-4 pt-16 pb-10 sm:pt-24">
+      <SectionHeading kicker={t.faq.kicker} title={t.faq.title} kickerColor="bg-sky" />
+      <Accordion.Root type="single" collapsible className="mx-auto mt-10 flex max-w-3xl flex-col gap-3">
+        {t.faq.items.map((it, i) => (
+          <Accordion.Item key={i} value={`q${i}`} className="group card-pop overflow-hidden bg-paper shadow-[4px_4px_0_#1e1030] data-[state=open]:bg-lilac/40">
+            <Accordion.Header>
+              <Accordion.Trigger className="flex w-full items-center justify-between gap-4 p-4 text-start text-[1.05rem] font-bold sm:p-5 sm:text-lg">
+                {it.q}
+                <span className="grid size-9 shrink-0 place-items-center rounded-full border-[2.5px] border-ink bg-sun transition-transform duration-300 group-data-[state=open]:rotate-45 group-data-[state=open]:bg-pink group-data-[state=open]:text-white">
+                  <Plus className="size-4" strokeWidth={3} />
+                </span>
+              </Accordion.Trigger>
+            </Accordion.Header>
+            <Accordion.Content className="overflow-hidden data-[state=closed]:animate-[acc-up_.25s_ease] data-[state=open]:animate-[acc-down_.3s_var(--ease-out-expo)]">
+              <p className="px-4 pb-5 text-[15.5px] leading-relaxed text-ink-soft sm:px-5">{it.a}</p>
+            </Accordion.Content>
+          </Accordion.Item>
+        ))}
+      </Accordion.Root>
+    </section>
+  )
+}
+
+export function Contact() {
+  const { t } = useI18n()
+  const cards = [
+    { href: whatsappUrl(t.contact.hello), label: t.contact.whatsapp, sub: t.contact.whatsappSub, icon: <BrandIcon name="whatsapp" className="size-7" />, cls: 'bg-mint' },
+    { href: mailtoUrl('Hello ARYS', t.contact.hello), label: t.contact.email, sub: SITE.email, icon: <Mail className="size-7" />, cls: 'bg-sun' },
+    { href: SITE.socials.instagram.url, label: t.contact.instagram, sub: SITE.socials.instagram.handle, icon: <BrandIcon name="instagram" className="size-7" />, cls: 'bg-bubble' },
+  ]
+  return (
+    <section id="contact" className="relative px-4 pt-16 pb-16 sm:pt-24">
+      <div className="card-pop relative mx-auto max-w-5xl overflow-hidden bg-violet px-5 py-10 text-paper sm:px-10 sm:py-14">
+        <div className="dot-grid pointer-events-none absolute inset-0 opacity-25" style={{ ['--dot' as string]: '#fff' }} />
+        <div className="sunburst pointer-events-none absolute -top-1/2 left-1/2 aspect-square w-[160%] -translate-x-1/2 animate-spin-slow opacity-20" style={{ ['--ray-a' as string]: '#ffffff' }} />
+        <div className="relative">
+          <SectionHeading kicker={t.contact.kicker} title={t.contact.title} sub={t.contact.sub} kickerColor="bg-sun text-ink" light />
+          <div className="mx-auto mt-8 grid max-w-3xl gap-3 sm:grid-cols-3">
+            {cards.map((c) => (
+              <a
+                key={c.label}
+                href={c.href}
+                target={c.href.startsWith('mailto') ? undefined : '_blank'}
+                rel="noreferrer"
+                className={cn('btn-pop !justify-start gap-3 rounded-[1.4rem] p-4 text-start text-ink sm:flex-col sm:!items-start sm:gap-2', c.cls)}
+              >
+                <span className="grid size-12 shrink-0 place-items-center rounded-2xl border-2 border-ink bg-paper sm:size-auto sm:border-0 sm:bg-transparent">{c.icon}</span>
+                <span className="flex min-w-0 flex-col">
+                  <span className="text-lg leading-tight font-extrabold">{c.label}</span>
+                  <span className="max-w-full truncate text-[13px] font-semibold opacity-75" dir="auto">
+                    {c.sub}
+                  </span>
+                </span>
+              </a>
+            ))}
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}

@@ -1,0 +1,230 @@
+@import "tailwindcss";
+@import "@fontsource-variable/bricolage-grotesque";
+@import "@fontsource-variable/rubik";
+@import "@fontsource-variable/baloo-bhaijaan-2";
+@import "lenis/dist/lenis.css";
+
+@theme {
+  --font-display: "Bricolage Grotesque Variable", "Rubik Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Rubik Variable", ui-sans-serif, system-ui, sans-serif;
+
+  --color-cream: #fff4e4;
+  --color-paper: #fffaf2;
+  --color-ink: #1e1030;
+  --color-ink-soft: #4a3b5c;
+  --color-pink: #ff3c8e;
+  --color-bubble: #ff8fc2;
+  --color-orange: #ff7a1a;
+  --color-sun: #ffc83d;
+  --color-lemon: #fff06a;
+  --color-lime: #a8e94f;
+  --color-mint: #1fd1a1;
+  --color-sky: #47b8ff;
+  --color-blue: #3d5afe;
+  --color-violet: #7c4dff;
+  --color-lilac: #c7b4ff;
+  --color-cherry: #e8344e;
+  --color-pine: #127a55;
+  --color-night: #17113d;
+  --color-gold: #f7b733;
+
+  --radius-blob: 2rem;
+
+  --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --animate-float: float 6s ease-in-out infinite;
+  --animate-spin-slow: spin 60s linear infinite;
+  --animate-wiggle: wiggle 2.4s ease-in-out infinite;
+  --animate-twinkle: twinkle 2.2s ease-in-out infinite;
+
+  @keyframes float {
+    0%, 100% { transform: translateY(0) rotate(var(--r, 0deg)); }
+    50% { transform: translateY(-14px) rotate(calc(var(--r, 0deg) + 6deg)); }
+  }
+  @keyframes wiggle {
+    0%, 100% { transform: rotate(-4deg); }
+    50% { transform: rotate(4deg); }
+  }
+  @keyframes twinkle {
+    0%, 100% { opacity: 1; filter: brightness(1.15); }
+    50% { opacity: 0.45; filter: brightness(0.8); }
+  }
+}
+
+/* Arabic typography swaps the display face for a rounded, playful Arabic one */
+html[lang="ar"] {
+  --font-display: "Baloo Bhaijaan 2 Variable", "Rubik Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Rubik Variable", ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    text-size-adjust: 100%;
+    scroll-padding-top: 5rem;
+    background: var(--color-cream);
+  }
+  body {
+    @apply bg-cream font-sans text-ink antialiased;
+    overflow-x: clip;
+    min-height: 100svh;
+  }
+  ::selection {
+    background: var(--color-pink);
+    color: white;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-violet);
+    outline-offset: 3px;
+    border-radius: 12px;
+  }
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+}
+
+/* ---------- Reusable festival utilities ---------- */
+
+@utility pop-border {
+  border: 2.5px solid var(--color-ink);
+}
+
+@utility shadow-pop {
+  box-shadow: 4px 4px 0 0 var(--color-ink);
+}
+@utility shadow-pop-lg {
+  box-shadow: 7px 7px 0 0 var(--color-ink);
+}
+@utility shadow-pop-sm {
+  box-shadow: 2.5px 2.5px 0 0 var(--color-ink);
+}
+
+@utility btn-pop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 9999px;
+  border: 2.5px solid var(--color-ink);
+  box-shadow: 4px 4px 0 0 var(--color-ink);
+  font-weight: 700;
+  transition:
+    transform 0.18s var(--ease-bounce),
+    box-shadow 0.18s var(--ease-bounce),
+    background-color 0.2s;
+  &:hover {
+    transform: translate(-1px, -2px);
+    box-shadow: 6px 6px 0 0 var(--color-ink);
+  }
+  &:active {
+    transform: translate(3px, 3px);
+    box-shadow: 0 0 0 0 var(--color-ink);
+  }
+}
+
+@utility card-pop {
+  border-radius: 1.75rem;
+  border: 2.5px solid var(--color-ink);
+  box-shadow: 6px 6px 0 0 var(--color-ink);
+}
+
+@utility font-display {
+  font-family: var(--font-display);
+  font-optical-sizing: auto;
+}
+
+@utility text-stroke {
+  -webkit-text-stroke: 2px var(--color-ink);
+  paint-order: stroke fill;
+}
+
+@utility sunburst {
+  background: repeating-conic-gradient(from 0deg, var(--ray-a, #ffe8c7) 0deg 9deg, var(--ray-b, transparent) 9deg 18deg);
+}
+
+@utility paper-grain {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.22;
+    mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.12 0 0 0 0 0.06 0 0 0 0 0.19 0 0 0 0.35 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  }
+}
+
+@utility dot-grid {
+  background-image: radial-gradient(color-mix(in oklab, var(--dot, var(--color-ink)) 18%, transparent) 1.4px, transparent 1.6px);
+  background-size: 22px 22px;
+}
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@utility pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+/* Marquee */
+@keyframes marquee-x {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-50%, 0, 0); }
+}
+@keyframes marquee-x-rev {
+  from { transform: translate3d(-50%, 0, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes balloon-rise {
+  0% { transform: translate3d(0, 0, 0) rotate(-4deg); }
+  25% { transform: translate3d(10px, -135px, 0) rotate(4deg); }
+  50% { transform: translate3d(-6px, -270px, 0) rotate(-3deg); }
+  75% { transform: translate3d(8px, -405px, 0) rotate(3deg); }
+  100% { transform: translate3d(0, -540px, 0) rotate(-2deg); }
+}
+
+@keyframes acc-down {
+  from { height: 0; }
+  to { height: var(--radix-accordion-content-height); }
+}
+@keyframes acc-up {
+  from { height: var(--radix-accordion-content-height); }
+  to { height: 0; }
+}
+
+/* Paint fallback when WebGL is unavailable */
+@keyframes paint-fallback {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+.paint-fallback {
+  background: linear-gradient(115deg, #ff3c8e, #ff7a1a, #ffc83d, #1fd1a1, #47b8ff, #7c4dff, #ff3c8e);
+  background-size: 400% 400%;
+  animation: paint-fallback 12s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}
