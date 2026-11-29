@@ -197,6 +197,38 @@ function NextEventCard() {
   )
 }
 
+function StirHint() {
+  const { t } = useI18n()
+  const [show, setShow] = useState(false)
+  useEffect(() => {
+    const on = setTimeout(() => setShow(true), 1800)
+    const off = setTimeout(() => setShow(false), 9000)
+    const hide = () => setShow(false)
+    window.addEventListener('scroll', hide, { once: true, passive: true })
+    return () => {
+      clearTimeout(on)
+      clearTimeout(off)
+      window.removeEventListener('scroll', hide)
+    }
+  }, [])
+  return (
+    <AnimatePresence>
+      {show && (
+        <motion.span
+          initial={{ opacity: 0, scale: 0.5, rotate: -10 }}
+          animate={{ opacity: 1, scale: 1, rotate: 4 }}
+          exit={{ opacity: 0, scale: 0.6 }}
+          transition={{ type: 'spring', stiffness: 260, damping: 16 }}
+          className="pop-border shadow-pop-sm pointer-events-none absolute -bottom-2 z-10 rounded-full bg-lemon px-3 py-1 text-[12px] font-bold whitespace-nowrap ltr:right-[3%] rtl:left-[3%] sm:text-[13px]"
+        >
+          <span className="me-1 inline-block animate-wiggle">👆</span>
+          {t.hero.tapHint}
+        </motion.span>
+      )}
+    </AnimatePresence>
+  )
+}
+
 export function Hero() {
   const { t, dir } = useI18n()
   const { scrollY } = useScroll()
@@ -244,6 +276,7 @@ export function Hero() {
           className="relative mt-5 w-[min(94vw,860px)] sm:mt-7 lg:mt-5 lg:w-[min(58vw,740px)]"
         >
           <PaintLogo interactive className="w-full cursor-crosshair" resolution={0.55} scale={1.5} />
+          <StirHint />
         </motion.div>
 
         <h1 className="mt-5 font-display text-[clamp(2.1rem,8.6vw,4.6rem)] leading-[1.02] font-extrabold tracking-[-0.035em] sm:mt-7 lg:mt-5 lg:text-[clamp(3rem,4.4vw,4.2rem)] rtl:leading-[1.3] rtl:tracking-normal">
