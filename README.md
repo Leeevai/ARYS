@@ -10,10 +10,11 @@ Mobile-first front end for **ARYS**, a non-profit that runs seasonal festivals a
 - **Events**: filterable "ticket" cards and a details drawer (bottom sheet on phones) with countdown, directions, add to Google or Apple calendar (.ics), share and WhatsApp. Events deep-link via `#event=<slug>`.
 - **Stacking season cards**, a scroll-reveal story, animated stats, a bento "what's inside" grid, the kids zone with a balloon-pop mini game, the tent request form (sends via WhatsApp), socials, FAQ and contact.
 - Custom SVG illustrations throughout (`src/art/`), with no stock photos.
+- **BoardUI components** (`src/components/boardui/`): the Date Calendar, Segmented Control and Direction Provider from [BoardUI](https://www.boardui.com) (MIT), restyled in the ARYS look. They power the Events **List / Calendar** switch: a month calendar where each festival shows as a coloured band, with jump-to-month chips. The calendar code loads only when someone opens that view.
 
 ## Stack
 
-Vite · React 19 · TypeScript · Tailwind CSS v4 · Motion · Lenis · vaul · Radix Accordion · sonner · canvas-confetti · lucide-react
+Vite · React 19 · TypeScript · Tailwind CSS v4 · Motion · Lenis · vaul · Radix Accordion · React Aria (via BoardUI) · sonner · canvas-confetti · lucide-react
 
 ## Editing content
 

@@ -1,5 +1,7 @@
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react'
-import { ArrowRight, ArrowLeft, MapPin, Clock } from 'lucide-react'
+import { lazy, Suspense, useState } from 'react'
+import { ArrowRight, ArrowLeft, MapPin, Clock, List, CalendarDays } from 'lucide-react'
+import { SegmentedControl, SegmentedControlItem } from '../components/boardui/segmented-control'
 import { useI18n } from '../lib/i18n'
 import { useAppState } from '../lib/app-state'
 import { SectionHeading } from '../components/ui'
@@ -10,6 +12,13 @@ import { cn, dayAndMonth } from '../lib/utils'
 import { Snowflake, Lantern, Flower, Sun, Sparkle } from '../art/Stickers'
 
 const ICONS = { christmas: Snowflake, ramadan: Lantern, spring: Flower, summer: Sun }
+
+// The calendar (React Aria + date maths) only downloads when someone opens it.
+const EventsCalendar = lazy(() => import('./EventsCalendar'))
+
+function CalendarFallback() {
+  return <div className="card-pop mx-auto mt-6 h-[430px] w-[min(100%,372px)] animate-pulse bg-paper/70 sm:w-[408px]" aria-hidden />
+}
 
 function Ticket({ ev, index }: { ev: FestivalEvent; index: number }) {
   const { t, p, lang, dir } = useI18n()
@@ -93,6 +102,7 @@ function Ticket({ ev, index }: { ev: FestivalEvent; index: number }) {
 export function Events() {
   const { t } = useI18n()
   const { seasonFilter, setSeasonFilter } = useAppState()
+  const [view, setView] = useState<'list' | 'calendar'>('list')
   const all = upcomingEvents()
   const list = seasonFilter === 'all' ? all : all.filter((e) => e.season === seasonFilter)
   const filters: Array<{ id: Season | 'all'; label: string }> = [
@@ -105,8 +115,26 @@ export function Events() {
       <Sparkle className="absolute top-24 w-8 ltr:right-[8%] rtl:left-[8%]" c="#ff8fc2" />
       <SectionHeading kicker={t.events.kicker} title={t.events.title} sub={t.events.sub} kickerColor="bg-pink text-white" />
 
+      <div className="mt-7 flex justify-center">
+        <SegmentedControl
+          aria-label={t.events.view.label}
+          selectedKeys={[view]}
+          onSelectionChange={(keys) => {
+            const k = [...keys][0]
+            if (k === 'list' || k === 'calendar') setView(k)
+          }}
+        >
+          <SegmentedControlItem id="list">
+            <List className="size-4" strokeWidth={2.6} /> {t.events.view.list}
+          </SegmentedControlItem>
+          <SegmentedControlItem id="calendar">
+            <CalendarDays className="size-4" strokeWidth={2.6} /> {t.events.view.calendar}
+          </SegmentedControlItem>
+        </SegmentedControl>
+      </div>
+
       <LayoutGroup>
-        <div className="no-scrollbar -mx-4 mt-8 flex gap-2 overflow-x-auto px-4 pb-2 sm:justify-center" role="tablist">
+        <div className="no-scrollbar -mx-4 mt-5 flex gap-2 overflow-x-auto px-4 pb-2 sm:justify-center" role="tablist">
           {filters.map((f) => {
             const on = seasonFilter === f.id
             return (
@@ -127,14 +155,22 @@ export function Events() {
           })}
         </div>
 
-        <motion.ul layout className="mx-auto mt-6 grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-4 sm:gap-5 md:grid-cols-2">
-          <AnimatePresence mode="popLayout">
-            {list.map((ev, i) => (
-              <Ticket key={ev.slug} ev={ev} index={i} />
-            ))}
-          </AnimatePresence>
-        </motion.ul>
-        {list.length === 0 && <p className="mx-auto mt-8 max-w-md rounded-3xl bg-paper p-6 text-center font-semibold">{t.events.empty}</p>}
+        {view === 'calendar' ? (
+          <Suspense fallback={<CalendarFallback />}>
+            <EventsCalendar events={list} />
+          </Suspense>
+        ) : (
+          <>
+            <motion.ul layout className="mx-auto mt-6 grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-4 sm:gap-5 md:grid-cols-2">
+              <AnimatePresence mode="popLayout">
+                {list.map((ev, i) => (
+                  <Ticket key={ev.slug} ev={ev} index={i} />
+                ))}
+              </AnimatePresence>
+            </motion.ul>
+            {list.length === 0 && <p className="mx-auto mt-8 max-w-md rounded-3xl bg-paper p-6 text-center font-semibold">{t.events.empty}</p>}
+          </>
+        )}
       </LayoutGroup>
     </section>
   )

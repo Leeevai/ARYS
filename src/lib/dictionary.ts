@@ -91,6 +91,14 @@ const en = {
     tags: { free: 'Free entry', kids: 'Kids zone', food: 'Food', music: 'Live music', night: 'Night market', family: 'Family' },
     status: { live: 'Happening now', today: 'Today', tomorrow: 'Tomorrow', inDays: (n: number) => `In ${n} days` },
     vendors: { open: 'Tents available', soon: 'Tents soon', closed: 'Tents full' },
+    view: { label: 'How to show events', list: 'List', calendar: 'Calendar' },
+    cal: {
+      label: 'Festival calendar',
+      hint: 'Tap a coloured day to open that festival',
+      inMonth: (m: string) => `Festivals in ${m}`,
+      none: 'No festivals this month.',
+      next: 'Next festival month',
+    },
   },
   drawer: {
     when: 'When',
@@ -307,6 +315,14 @@ const ar: Dict = {
     tags: { free: 'دخول مجاني', kids: 'للأطفال', food: 'أكل', music: 'موسيقى حيّة', night: 'سوق ليلي', family: 'للعيلة' },
     status: { live: 'يحدث الآن', today: 'اليوم', tomorrow: 'بكرا', inDays: (n: number) => `بعد ${n} يوم` },
     vendors: { open: 'خيم متوفرة', soon: 'الخيم قريبًا', closed: 'الخيم محجوزة' },
+    view: { label: 'طريقة عرض الفعاليات', list: 'قائمة', calendar: 'روزنامة' },
+    cal: {
+      label: 'روزنامة المهرجانات',
+      hint: 'اضغط على يوم ملوّن لتفتح المهرجان',
+      inMonth: (m: string) => `مهرجانات ${m}`,
+      none: 'ما في مهرجانات هالشهر.',
+      next: 'شهر المهرجان الجايي',
+    },
   },
   drawer: {
     when: 'إيمتى',

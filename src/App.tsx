@@ -18,6 +18,7 @@ import { Kids } from './sections/Kids'
 import { Tents } from './sections/Tents'
 import { Connect, Contact, Faq } from './sections/Connect'
 import { Footer } from './sections/Footer'
+import { DirectionProvider } from './components/boardui/direction'
 
 function ScrollProgress() {
   const { scrollYProgress } = useScroll()
@@ -44,10 +45,11 @@ function useSmoothScroll() {
 }
 
 function Page() {
-  const { t, dir } = useI18n()
+  const { t, dir, lang } = useI18n()
   useSmoothScroll()
   return (
-    <>
+    // BoardUI DirectionProvider: keeps React Aria keyboard + date formatting in step with EN/AR
+    <DirectionProvider locale={lang === 'ar' ? 'ar-LB-u-nu-latn' : 'en-GB'}>
       <a href="#main" className="sr-only z-[100] rounded-full bg-ink px-4 py-2 text-paper focus:not-sr-only focus:fixed focus:top-3 focus:left-3">
         {t.meta.skip}
       </a>
@@ -76,7 +78,7 @@ function Page() {
           className: '!rounded-2xl !border-[2.5px] !border-ink !shadow-[4px_4px_0_#1e1030] !font-sans !font-semibold !text-ink !bg-paper',
         }}
       />
-    </>
+    </DirectionProvider>
   )
 }
 
