@@ -12,6 +12,8 @@ import { isUnreachable, postJson } from '../lib/api'
 import { BrandIcon } from '../components/BrandIcon'
 import { CATEGORY_IDS, type TentTypeId } from '../data/options'
 import { burstFromElement } from '../lib/hooks'
+import { PhoneInput } from '../components/PhoneInput'
+import { checkPhone } from '../lib/phone'
 
 const TENT_COLORS = [
   ['#ff3c8e', '#fff'],
@@ -62,6 +64,7 @@ export function Tents() {
   const [form, setForm] = useState({ name: '', brand: '', category: 0, phone: '', website: '' })
   const [sending, setSending] = useState(false)
   const [sent, setSent] = useState(false)
+  const [tried, setTried] = useState(false)
   const ids = useId()
   const eventSlug = tentEvent || events.find((e) => e.vendors === 'open')?.slug || events[0]?.slug || ''
 
@@ -85,15 +88,17 @@ export function Tents() {
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (sending) return
-    if (!form.name.trim() || !/^\+?[\d\s\-().]{6,24}$/.test(form.phone.trim())) {
-      toast.error(t.tents.form.required)
+    const phone = checkPhone(form.phone)
+    if (!form.name.trim() || !phone.ok) {
+      setTried(true)
+      toast.error(phone.ok || phone.empty ? t.tents.form.required : t.phone.invalid)
       return
     }
     const button = e.currentTarget.querySelector('button[type=submit]')
     setSending(true)
     const res = await postJson('/api/tent-requests', {
       name: form.name,
-      phone: form.phone,
+      phone: phone.e164,
       brand: form.brand,
       category: CATEGORY_IDS[form.category],
       eventSlug,
@@ -165,6 +170,7 @@ export function Tents() {
               <button
                 onClick={() => {
                   setForm({ name: '', brand: '', category: 0, phone: '', website: '' })
+                  setTried(false)
                   setSent(false)
                 }}
                 className="btn-pop h-12 bg-sun px-5 text-[15px]"
@@ -235,18 +241,7 @@ export function Tents() {
               <input id={`${ids}-name`} className={inputCls} autoComplete="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
             </Field>
             <Field label={t.tents.form.phone} htmlFor={`${ids}-phone`}>
-              <input
-                id={`${ids}-phone`}
-                className={inputCls}
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
-                placeholder="+961"
-                dir="ltr"
-                value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                required
-              />
+              <PhoneInput id={`${ids}-phone`} className={inputCls} placeholder="03 123 456" value={form.phone} onChange={(phone) => setForm({ ...form, phone })} showError={tried} required />
             </Field>
             <Field label={t.tents.form.brand} htmlFor={`${ids}-brand`}>
               <input id={`${ids}-brand`} className={inputCls} autoComplete="organization" value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} />

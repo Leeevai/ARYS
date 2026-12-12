@@ -26,7 +26,7 @@ use crate::data::INTEREST_IDS;
 use crate::email;
 use crate::error::{ApiError, ApiResult, bad, ok_json};
 use crate::input::{id_list, ip_hash, read_json, require_same_origin, required, text, user_agent};
-use crate::util::{flag, is_email, is_phone, json_strings};
+use crate::util::{flag, is_email, json_strings, normalize_phone, PHONE_ERROR};
 
 pub const COOKIE: &str = "__Host-arys";
 const SESSION_DAYS: u32 = 30;
@@ -50,6 +50,8 @@ pub struct UserRow {
     pub source: String,
     pub created_at: String,
     pub last_login_at: Option<String>,
+    #[serde(default)]
+    pub email_verified: f64,
 }
 
 #[derive(Serialize, Clone, Copy, Default)]
@@ -75,6 +77,7 @@ pub struct User {
     pub lang: String,
     pub source: String,
     pub has_password: bool,
+    pub email_verified: bool,
     pub created_at: String,
     pub last_login_at: Option<String>,
 }
@@ -137,6 +140,7 @@ impl UserRow {
             lang: self.lang.clone(),
             source: self.source.clone(),
             has_password: self.password_hash.is_some(),
+            email_verified: flag(self.email_verified),
             created_at: self.created_at.clone(),
             last_login_at: self.last_login_at.clone(),
         }
@@ -234,11 +238,12 @@ async fn start_session(
     state: &AppState,
     user_id: i64,
     headers: &HeaderMap,
+    method: &str,
 ) -> ApiResult<HeaderValue> {
     let tok = token();
     let db = state.env.d1("DB")?;
-    db.prepare(format!("INSERT INTO sessions (id, user_id, expires_at, user_agent, ip_hash) VALUES (?1, ?2, datetime('now', '+{SESSION_DAYS} days'), ?3, ?4)"))
-        .bind(&[session_id(&tok).into(), (user_id as f64).into(), user_agent(headers).into(), ip_hash(state, headers).into()])?
+    db.prepare(format!("INSERT INTO sessions (id, user_id, expires_at, user_agent, ip_hash, method) VALUES (?1, ?2, datetime('now', '+{SESSION_DAYS} days'), ?3, ?4, ?5)"))
+        .bind(&[session_id(&tok).into(), (user_id as f64).into(), user_agent(headers).into(), ip_hash(state, headers).into(), method.into()])?
         .run()
         .await?;
     db.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?1")
@@ -300,9 +305,25 @@ pub async fn config(State(state): State<AppState>) -> Response {
 
 /// GET /api/me
 #[worker::send]
+#[worker::send]
 pub async fn me(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
     let user = current_user(&state, &headers).await?;
-    Ok(ok_json(json!({ "user": user })))
+    let fresh = user.is_some() && fresh_code_session(&state, &headers).await?;
+    Ok(ok_json(json!({ "user": user, "freshCodeLogin": fresh })))
+}
+
+/// Signed in with an email code in the last 15 minutes (may reset the password).
+async fn fresh_code_session(state: &AppState, headers: &HeaderMap) -> ApiResult<bool> {
+    let Some(tok) = cookie_value(headers, COOKIE) else {
+        return Ok(false);
+    };
+    Ok(count(
+        state,
+        "SELECT COUNT(*) AS n FROM sessions WHERE id = ?1 AND method = 'code' AND created_at > datetime('now', '-15 minutes')",
+        &[session_id(&tok).into()],
+    )
+    .await?
+        > 0.0)
 }
 
 /// POST /api/auth/login { email, password }
@@ -357,7 +378,7 @@ pub async fn login(
         return Err(ApiError::Auth("Wrong email or password"));
     };
 
-    let cookie = start_session(&state, user.id, &headers).await?;
+    let cookie = start_session(&state, user.id, &headers, "password").await?;
     if user.is_admin {
         audit(&state, &user, "login", "", "password").await;
     }
@@ -384,6 +405,9 @@ pub async fn register(
     let email = required(&body, "email", 160)?.to_lowercase();
     if !is_email(&email) {
         return Err(bad("Please enter a valid email"));
+    }
+    if email::enabled(&state.env) {
+        return Err(bad("Please confirm your email with the code we send you"));
     }
     let password = password_field(&body, "password")?;
     let interests = id_list(&body, "interests", &INTEREST_IDS);
@@ -416,7 +440,7 @@ pub async fn register(
         .await?
         .ok_or(ApiError::Internal("user missing after insert".into()))?;
     let user = row.to_user(&super_emails(&state));
-    let cookie = start_session(&state, user.id, &headers).await?;
+    let cookie = start_session(&state, user.id, &headers, "password").await?;
     Ok(with_cookie(
         ok_json(json!({ "ok": true, "user": user })),
         cookie,
@@ -467,10 +491,20 @@ pub async fn request_code(
     if recent_email >= 3.0 || recent_ip >= 10.0 {
         return Err(ApiError::TooMany);
     }
-    // Only send to existing, active accounts, but answer the same either way.
-    if let Some(row) = load_user_by_email(&state, &email_addr).await?
-        && !row.to_user(&super_emails(&state)).disabled
+    let today = count(&state, "SELECT COUNT(*) AS n FROM login_codes WHERE created_at > datetime('now', '-1 day')", &[]).await?;
+    if today >= email::daily_cap(&state.env) {
+        return Err(bad("We've sent a lot of codes today. Please sign in with your password, or try again tomorrow."));
+    }
+    let existing = load_user_by_email(&state, &email_addr).await?;
+    // Disabled accounts get nothing, but the answer is the same either way.
+    if !existing
+        .as_ref()
+        .is_some_and(|r| r.to_user(&super_emails(&state)).disabled)
     {
+        let lang = existing
+            .as_ref()
+            .map(|r| r.lang.clone())
+            .unwrap_or_else(|| crate::input::lang(&body).to_string());
         let code = login_code();
         state
             .env
@@ -479,7 +513,10 @@ pub async fn request_code(
             .bind(&[email_addr.as_str().into(), code_hash(&email_addr, &code, &pepper(&state)?).as_str().into(), ip.as_str().into()])?
             .run()
             .await?;
-        email::send_login_code(&state.env, &email_addr, &code, &row.lang).await?;
+        if let Err(e) = email::send_login_code(&state.env, &email_addr, &code, &lang).await {
+            worker::console_error!("login code email failed: {e}");
+            return Err(ApiError::Internal("We couldn't send the email right now. Please try again in a minute.".into()));
+        }
     }
     Ok(ok_json(json!({ "ok": true })))
 }
@@ -532,14 +569,38 @@ pub async fn verify_code(
         .bind(&[row.id.into()])?
         .run()
         .await?;
-    let user = load_user_by_email(&state, &email_addr)
-        .await?
-        .map(|r| r.to_user(&super_emails(&state)))
-        .filter(|u| !u.disabled);
-    let Some(user) = user else {
-        return Err(ApiError::Auth("That code is wrong or has expired"));
+    let row = match load_user_by_email(&state, &email_addr).await? {
+        Some(r) => r,
+        None => {
+            let name = text(&body, "name", 80, false)?.unwrap_or_else(|| {
+                email_addr.split('@').next().unwrap_or("Friend").to_string()
+            });
+            let interests = id_list(&body, "interests", &INTEREST_IDS);
+            db.prepare("INSERT INTO users (email, name, interests, lang, source, ip_hash, email_verified) VALUES (?1, ?2, ?3, ?4, 'email', ?5, 1)")
+                .bind(&[
+                    email_addr.as_str().into(),
+                    name.as_str().into(),
+                    serde_json::to_string(&interests).unwrap_or_else(|_| "[]".into()).as_str().into(),
+                    crate::input::lang(&body).into(),
+                    ip_hash(&state, &headers).as_str().into(),
+                ])?
+                .run()
+                .await?;
+            load_user_by_email(&state, &email_addr)
+                .await?
+                .ok_or(ApiError::Internal("user missing after insert".into()))?
+        }
     };
-    let cookie = start_session(&state, user.id, &headers).await?;
+    let user = row.to_user(&super_emails(&state));
+    if user.disabled {
+        return Err(ApiError::Auth("That code is wrong or has expired"));
+    }
+    db.prepare("UPDATE users SET email_verified = 1 WHERE id = ?1")
+        .bind(&[(user.id as f64).into()])?
+        .run()
+        .await?;
+    let user = User { email_verified: true, ..user };
+    let cookie = start_session(&state, user.id, &headers, "code").await?;
     if user.is_admin {
         audit(&state, &user, "login", "", "email code").await;
     }
@@ -562,8 +623,7 @@ pub async fn update_me(
     let body = read_json(&headers, &body)?;
     let name = text(&body, "name", 80, false)?.unwrap_or(user.name.clone());
     let phone = match text(&body, "phone", 40, false)? {
-        Some(p) if !is_phone(&p) => return Err(bad("Please enter a valid phone number")),
-        Some(p) => Some(p),
+        Some(p) => Some(normalize_phone(&p).ok_or_else(|| bad(PHONE_ERROR))?),
         None if body.get("phone").is_some() => None,
         None => user.phone.clone(),
     };
@@ -617,7 +677,9 @@ pub async fn change_password(
         .first::<Option<String>>(Some("password_hash"))
         .await?
         .flatten();
-    if let Some(stored) = stored {
+    if let Some(stored) = stored
+        && !fresh_code_session(&state, &headers).await?
+    {
         let current = body.get("current").and_then(Value::as_str).unwrap_or("");
         if !verify_password(current, &pepper, &stored).await? {
             return Err(ApiError::Auth("Your current password is wrong"));

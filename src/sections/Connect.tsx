@@ -8,6 +8,7 @@ import { useI18n } from '../lib/i18n'
 import { SectionHeading } from '../components/ui'
 import { BrandIcon, type Brand } from '../components/BrandIcon'
 import { SITE } from '../data/site'
+import { checkPhone } from '../lib/phone'
 import { cn, mailtoUrl, whatsappUrl } from '../lib/utils'
 import { burstFromElement } from '../lib/hooks'
 import { Sparkle } from '../art/Stickers'
@@ -42,11 +43,19 @@ function JoinCard() {
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (sending) return
-    const c = contact.trim()
-    const validContact = /^\+?[\d\s\-().]{6,24}$/.test(c) || /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(c)
-    if (!name.trim() || !validContact) {
+    let c = contact.trim()
+    const isEmail = c.includes('@')
+    if (isEmail ? !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(c) : !checkPhone(c).ok) {
+      toast.error(c && !isEmail ? t.phone.invalid : t.connect.join.required)
+      return
+    }
+    if (!name.trim()) {
       toast.error(t.connect.join.required)
       return
+    }
+    if (!isEmail) {
+      const p = checkPhone(c)
+      if (p.ok) c = p.e164
     }
     const button = e.currentTarget.querySelector('button[type=submit]')
     setSending(true)

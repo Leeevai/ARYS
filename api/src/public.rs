@@ -23,7 +23,7 @@ use crate::input::{
     check_form_origin, cors_headers, id_list, ip_hash, is_bot, lang, one_of, read_json, required,
     text,
 };
-use crate::util::{flag, is_email, is_phone, json_strings};
+use crate::util::{flag, is_email, json_strings, normalize_phone, PHONE_ERROR};
 
 /* ---------------- events ---------------- */
 
@@ -245,10 +245,12 @@ pub async fn signups(
         let contact = required(&body, "contact", 120)?;
         let (email, phone) = if is_email(&contact) {
             (Some(contact.to_lowercase()), None)
-        } else if is_phone(&contact) {
-            (None, Some(contact))
+        } else if let Some(p) = normalize_phone(&contact) {
+            (None, Some(p))
+        } else if contact.contains('@') {
+            return Err(bad("Please enter a valid email"));
         } else {
-            return Err(bad("contact must be a phone number or email"));
+            return Err(bad(PHONE_ERROR));
         };
         let interests = id_list(&body, "interests", &INTEREST_IDS);
         let hash = ip_hash(&state, &headers);
@@ -299,10 +301,7 @@ pub async fn tent_requests(
             return Ok(created());
         }
         let name = required(&body, "name", 80)?;
-        let phone = required(&body, "phone", 40)?;
-        if !is_phone(&phone) {
-            return Err(bad("phone is not valid"));
-        }
+        let phone = normalize_phone(&required(&body, "phone", 40)?).ok_or_else(|| bad(PHONE_ERROR))?;
         let brand = text(&body, "brand", 100, false)?;
         let category = one_of(&body, "category", &CATEGORY_IDS)?;
         let tent_type = one_of(&body, "tentType", &TENT_TYPE_IDS)?;

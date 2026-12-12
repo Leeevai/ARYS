@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { Download, Phone, Search, Store, Trash2 } from 'lucide-react'
 import { api, ApiError } from '../../lib/api'
 import { cn } from '../../lib/utils'
+import { formatPhone } from '../../lib/phone'
 import { useApi } from '../useApi'
 import { Badge, Button, Empty, Input, PageHeader, Select, Skeleton, lbl, relative, useConfirm } from '../ui'
 
@@ -57,7 +58,7 @@ function Row({ r, onChange, onDelete }: { r: Req; onChange: (r: Req) => void; on
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
           <a href={`tel:${r.phone}`} className="inline-flex h-7 items-center gap-1 rounded-md border border-zinc-200 px-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50">
-            <Phone className="size-3" /> {r.phone}
+            <Phone className="size-3" /> {formatPhone(r.phone)}
           </a>
           <a href={wa(r.phone)} target="_blank" rel="noreferrer" className="inline-flex h-7 items-center rounded-md bg-emerald-500 px-2 text-xs font-semibold text-white hover:bg-emerald-600">
             WhatsApp

@@ -21,6 +21,7 @@ export interface User {
   lang: 'en' | 'ar'
   source: string
   hasPassword: boolean
+  emailVerified: boolean
   createdAt: string
   lastLoginAt: string | null
 }
@@ -30,14 +31,16 @@ interface AuthState {
   loading: boolean
   emailCodes: boolean
   minPassword: number
+  /** signed in with an email code in the last 15 min: may set a password without the old one */
+  freshCodeLogin: boolean
   /** dialog for signing in / creating an account */
   dialog: null | 'signin' | 'register'
   openDialog: (d: 'signin' | 'register') => void
   closeDialog: () => void
   login: (email: string, password: string) => Promise<User>
   register: (input: { name: string; email: string; password: string; interests: string[]; lang: string }) => Promise<User>
-  requestCode: (email: string) => Promise<void>
-  verifyCode: (email: string, code: string) => Promise<User>
+  requestCode: (email: string, lang?: string) => Promise<void>
+  verifyCode: (email: string, code: string, extra?: { name?: string; interests?: string[]; lang?: string }) => Promise<User>
   logout: () => Promise<void>
   refresh: () => Promise<void>
   setUser: (u: User | null) => void
@@ -50,11 +53,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
   const [cfg, setCfg] = useState({ emailCodes: false, minPassword: 10 })
   const [dialog, setDialog] = useState<null | 'signin' | 'register'>(null)
+  const [freshCodeLogin, setFresh] = useState(false)
 
   const refresh = useCallback(async () => {
     try {
-      const d = await api<{ user: User | null }>('/api/me')
+      const d = await api<{ user: User | null; freshCodeLogin?: boolean }>('/api/me')
       setUser(d.user)
+      setFresh(!!d.freshCodeLogin)
     } catch {
       setUser(null)
     } finally {
@@ -79,13 +84,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return d.user
   }, [])
 
-  const requestCode = useCallback(async (email: string) => {
-    await api('/api/auth/code', { method: 'POST', body: { email } })
+  const requestCode = useCallback(async (email: string, lang?: string) => {
+    await api('/api/auth/code', { method: 'POST', body: { email, lang } })
   }, [])
 
-  const verifyCode = useCallback(async (email: string, code: string) => {
-    const d = await api<{ user: User }>('/api/auth/code/verify', { method: 'POST', body: { email, code } })
+  const verifyCode = useCallback(async (email: string, code: string, extra?: { name?: string; interests?: string[]; lang?: string }) => {
+    const d = await api<{ user: User }>('/api/auth/code/verify', { method: 'POST', body: { email, code, ...extra } })
     setUser(d.user)
+    setFresh(true)
     return d.user
   }, [])
 
@@ -94,6 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await api('/api/auth/logout', { method: 'POST' })
     } finally {
       setUser(null)
+      setFresh(false)
     }
   }, [])
 
@@ -103,6 +110,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       emailCodes: cfg.emailCodes,
       minPassword: cfg.minPassword,
+      freshCodeLogin,
       dialog,
       openDialog: setDialog,
       closeDialog: () => setDialog(null),
@@ -114,7 +122,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refresh,
       setUser,
     }),
-    [user, loading, cfg, dialog, login, register, requestCode, verifyCode, logout, refresh],
+    [user, loading, cfg, freshCodeLogin, dialog, login, register, requestCode, verifyCode, logout, refresh],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

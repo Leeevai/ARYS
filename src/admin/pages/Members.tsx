@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { Download, Search, ShieldPlus, Trash2, Users } from 'lucide-react'
+import { BadgeCheck, Download, Search, ShieldPlus, Trash2, Users } from 'lucide-react'
+import { formatPhone } from '../../lib/phone'
 import type { User } from '../../lib/auth'
 import { api, ApiError } from '../../lib/api'
 import { useApi } from '../useApi'
@@ -96,10 +97,11 @@ export default function Members({ user }: { user: User }) {
                           {u.email}
                         </a>
                       ) : null}
+                      {u.email && u.emailVerified ? <BadgeCheck aria-label="Email verified" className="ml-0.5 inline size-3.5 align-[-2px] text-emerald-600" /> : null}
                       {u.email && u.phone ? ' · ' : ''}
                       {u.phone ? (
                         <a href={`https://wa.me/${u.phone.replace(/\D/g, '')}`} target="_blank" rel="noreferrer" className="hover:text-emerald-700">
-                          {u.phone}
+                          {formatPhone(u.phone)}
                         </a>
                       ) : null}
                     </div>

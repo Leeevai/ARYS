@@ -8,6 +8,8 @@ import { api, ApiError } from '../lib/api'
 import { Link, navigate } from '../lib/router'
 import { INTEREST_IDS } from '../data/options'
 import { cn } from '../lib/utils'
+import { PhoneInput } from '../components/PhoneInput'
+import { checkPhone, formatPhone } from '../lib/phone'
 
 const inputCls =
   'h-12 w-full rounded-2xl border-[2.5px] border-ink bg-paper px-4 text-[16px] font-medium text-ink outline-none transition-shadow placeholder:text-ink/40 focus:shadow-[4px_4px_0_#7c4dff]'
@@ -26,7 +28,7 @@ function Card({ title, icon, children, className }: { title: string; icon: React
 
 export default function AccountPage() {
   const { t, dir, toggle } = useI18n()
-  const { user, loading, openDialog, logout, setUser } = useAuth()
+  const { user, loading, openDialog, logout, setUser, freshCodeLogin } = useAuth()
   const ids = useId()
   const Back = dir === 'rtl' ? ArrowRight : ArrowLeft
   const [profile, setProfile] = useState({ name: '', phone: '', lang: 'en' as 'en' | 'ar', interests: [] as string[] })
@@ -34,14 +36,19 @@ export default function AccountPage() {
   const [busy, setBusy] = useState<string | null>(null)
 
   useEffect(() => {
-    if (user) setProfile({ name: user.name, phone: user.phone ?? '', lang: user.lang, interests: user.interests })
+    if (user) setProfile({ name: user.name, phone: formatPhone(user.phone), lang: user.lang, interests: user.interests })
   }, [user])
 
   const saveProfile = async (e: FormEvent) => {
     e.preventDefault()
+    const phone = checkPhone(profile.phone)
+    if (!phone.ok && !phone.empty) {
+      toast.error(t.phone.invalid)
+      return
+    }
     setBusy('profile')
     try {
-      const d = await api<{ user: typeof user }>('/api/me', { method: 'PATCH', body: { ...profile, phone: profile.phone || null } })
+      const d = await api<{ user: typeof user }>('/api/me', { method: 'PATCH', body: { ...profile, phone: phone.ok ? phone.e164 : null } })
       setUser(d.user)
       toast.success(t.account.saved)
     } catch (err) {
@@ -117,12 +124,17 @@ export default function AccountPage() {
                 <div className="min-w-0">
                   <h1 className="font-display text-3xl leading-tight font-extrabold">{t.account.hello(user.name.split(' ')[0])}</h1>
                   <p className="truncate text-white/80" dir="ltr">
-                    {user.email ?? user.phone}
+                    {user.email ?? formatPhone(user.phone)}
                   </p>
                   <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-[12px] font-bold">
                     {user.isSuper ? <ShieldCheck className="size-3.5" /> : null}
                     {user.isSuper ? t.account.superRole : user.isAdmin ? t.account.adminRole : t.account.member}
                   </span>
+                  {user.email && user.emailVerified && (
+                    <span className="ms-1.5 mt-1 inline-flex items-center gap-1 rounded-full bg-mint px-2.5 py-0.5 text-[12px] font-bold text-ink">
+                      <Check className="size-3.5" strokeWidth={3} /> {t.account.verified}
+                    </span>
+                  )}
                 </div>
               </div>
               {user.isAdmin && (
@@ -140,7 +152,7 @@ export default function AccountPage() {
                 </label>
                 <label className="flex flex-col gap-1.5" htmlFor={`${ids}-p`}>
                   <span className="text-[13px] font-bold text-ink-soft">{t.account.phone}</span>
-                  <input id={`${ids}-p`} className={inputCls} type="tel" dir="ltr" placeholder="+961" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} />
+                  <PhoneInput id={`${ids}-p`} className={inputCls} placeholder="03 123 456" value={profile.phone} onChange={(phone) => setProfile({ ...profile, phone })} />
                 </label>
                 <div className="sm:col-span-2">
                   <div className="mb-2 text-[13px] font-bold text-ink-soft">{t.auth.interests}</div>
@@ -185,7 +197,8 @@ export default function AccountPage() {
 
             <Card title={t.account.security} icon={<KeyRound className="size-5 text-violet" />}>
               <form onSubmit={savePassword} className="grid gap-3.5 sm:grid-cols-2">
-                {user.hasPassword && (
+                {user.hasPassword && freshCodeLogin && <p className="text-[13.5px] text-ink-soft sm:col-span-2">{t.account.resetHint}</p>}
+                {user.hasPassword && !freshCodeLogin && (
                   <label className="flex flex-col gap-1.5" htmlFor={`${ids}-c`}>
                     <span className="text-[13px] font-bold text-ink-soft">{t.account.current}</span>
                     <input id={`${ids}-c`} className={inputCls} type="password" autoComplete="current-password" dir="ltr" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />

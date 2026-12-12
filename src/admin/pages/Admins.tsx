@@ -121,7 +121,7 @@ function AddAdmin({ onClose, onCreated }: { onClose: () => void; onCreated: (u: 
             <Input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
           </Field>
           <Field label="Phone" hint="optional">
-            <Input type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+961" />
+            <Input type="tel" inputMode="tel" dir="ltr" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="03 123 456 or +971…" />
           </Field>
           <div className="space-y-3 rounded-lg border border-zinc-200 p-3">
             <div className="text-xs font-medium tracking-wide text-zinc-500 uppercase">Permissions</div>

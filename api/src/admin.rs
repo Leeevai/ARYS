@@ -40,7 +40,7 @@ use crate::error::{ApiError, ApiResult, bad, ok_json};
 use crate::input::{boolean, one_of, read_json, require_same_origin, required, text, text_list};
 use crate::public::{EventRow, load_events};
 use crate::util::{
-    b, beirut_short, csv_cell, is_email, is_phone, is_slug, json_strings, now_ms, parse_ms, slugify,
+    b, beirut_short, csv_cell, is_email, is_slug, normalize_phone, PHONE_ERROR, json_strings, now_ms, parse_ms, slugify,
 };
 
 const MAX_IMAGE_BYTES: usize = 2_000_000;
@@ -784,12 +784,10 @@ pub async fn create_user(
     if !is_email(&email) {
         return Err(bad("Please enter a valid email"));
     }
-    let phone = text(&body, "phone", 40, false)?;
-    if let Some(p) = &phone
-        && !is_phone(p)
-    {
-        return Err(bad("Please enter a valid phone number"));
-    }
+    let phone = match text(&body, "phone", 40, false)? {
+        Some(p) => Some(normalize_phone(&p).ok_or_else(|| bad(PHONE_ERROR))?),
+        None => None,
+    };
     if scalar(
         &state,
         "SELECT COUNT(*) AS n FROM users WHERE email = ?1",
@@ -866,8 +864,7 @@ pub async fn update_user(
     }
     let name = text(&body, "name", 80, false)?.unwrap_or(target.name.clone());
     let phone = match text(&body, "phone", 40, false)? {
-        Some(p) if !is_phone(&p) => return Err(bad("Please enter a valid phone number")),
-        Some(p) => Some(p),
+        Some(p) => Some(normalize_phone(&p).ok_or_else(|| bad(PHONE_ERROR))?),
         None if body.get("phone").is_some() => None,
         None => target.phone.clone(),
     };

@@ -14,16 +14,73 @@ pub fn clean(s: &str) -> String {
         .join(" ")
 }
 
-/// `+961 3 555 666`, `03-555666`, `(01) 234 567`, ...
-pub fn is_phone(s: &str) -> bool {
-    let body = s.strip_prefix('+').unwrap_or(s);
-    let len = s.chars().count();
-    (6..=24).contains(&len)
-        && body
-            .chars()
-            .all(|c| c.is_ascii_digit() || matches!(c, ' ' | '-' | '(' | ')' | '.'))
-        && body.chars().filter(|c| c.is_ascii_digit()).count() >= 6
+#[derive(serde::Deserialize)]
+struct PhoneCountry {
+    dial: String,
+    rules: Vec<(String, usize, usize)>,
 }
+
+/// Shared with the website: src/data/phones.json (Lebanon first).
+fn phone_countries() -> &'static [PhoneCountry] {
+    static C: std::sync::OnceLock<Vec<PhoneCountry>> = std::sync::OnceLock::new();
+    C.get_or_init(|| serde_json::from_str(include_str!("../../src/data/phones.json")).unwrap_or_default())
+}
+
+fn fits(c: &PhoneCountry, nsn: &str) -> bool {
+    c.rules
+        .iter()
+        .any(|(prefix, min, max)| nsn.starts_with(prefix.as_str()) && (*min..=*max).contains(&nsn.len()))
+}
+
+/// Validate a phone number and return it as E.164 (`+96171123456`).
+/// Lebanese numbers may be typed locally (`03 123 456`, `71-123456`, `01 234 567`);
+/// other countries need `+` or `00` and their code. Arabic-Indic digits are accepted.
+pub fn normalize_phone(input: &str) -> Option<String> {
+    let mut raw = String::new();
+    let mut plus = false;
+    for c in input.trim().chars() {
+        match c {
+            '0'..='9' => raw.push(c),
+            '\u{0660}'..='\u{0669}' => raw.push(char::from(b'0' + (c as u32 - 0x0660) as u8)),
+            '\u{06F0}'..='\u{06F9}' => raw.push(char::from(b'0' + (c as u32 - 0x06F0) as u8)),
+            '+' if raw.is_empty() && !plus => plus = true,
+            ' ' | '-' | '(' | ')' | '.' | '/' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {}
+            _ => return None,
+        }
+    }
+    if raw.is_empty() {
+        return None;
+    }
+    let countries = phone_countries();
+    let intl = if plus {
+        Some(raw.as_str())
+    } else if let Some(rest) = raw.strip_prefix("00") {
+        Some(rest)
+    } else if raw.starts_with("961") && (10..=11).contains(&raw.len()) {
+        Some(raw.as_str())
+    } else {
+        None
+    };
+    let Some(intl) = intl else {
+        let lb = countries.first()?;
+        let nsn = raw.strip_prefix('0').unwrap_or(&raw);
+        return fits(lb, nsn).then(|| format!("+{}{nsn}", lb.dial));
+    };
+    let country = [3, 2, 1]
+        .iter()
+        .filter(|n| intl.len() > **n)
+        .find_map(|n| countries.iter().find(|c| c.dial == intl[..*n]));
+    match country {
+        Some(c) => {
+            let rest = &intl[c.dial.len()..];
+            let nsn = rest.strip_prefix('0').unwrap_or(rest);
+            fits(c, nsn).then(|| format!("+{}{nsn}", c.dial))
+        }
+        None => ((8..=15).contains(&intl.len()) && !intl.starts_with('0')).then(|| format!("+{intl}")),
+    }
+}
+
+pub const PHONE_ERROR: &str = "Please enter a valid phone number, e.g. 03 123 456, 71 123 456 or +971 50 123 4567";
 
 pub fn is_email(s: &str) -> bool {
     if s.chars().any(char::is_whitespace) {
@@ -150,4 +207,37 @@ pub fn is_slug(s: &str) -> bool {
         && s.chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         && !s.starts_with('-')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_phone as n;
+
+    #[test]
+    fn lebanese_numbers() {
+        assert_eq!(n("03 123 456").as_deref(), Some("+9613123456"));
+        assert_eq!(n("71-123456").as_deref(), Some("+96171123456"));
+        assert_eq!(n("+961 71 123 456").as_deref(), Some("+96171123456"));
+        assert_eq!(n("00961 3 123456").as_deref(), Some("+9613123456"));
+        assert_eq!(n("96181123456").as_deref(), Some("+96181123456"));
+        assert_eq!(n("01 234 567").as_deref(), Some("+9611234567"));
+        assert_eq!(n("٠٣١٢٣٤٥٦").as_deref(), Some("+9613123456"));
+        assert_eq!(n("+961 0 3 123 456").as_deref(), Some("+9613123456"));
+        assert_eq!(n("72 123 456"), None);
+        assert_eq!(n("03 123 45"), None);
+        assert_eq!(n("71 123 4567"), None);
+        assert_eq!(n("hello"), None);
+        assert_eq!(n("3+123456"), None);
+    }
+
+    #[test]
+    fn international_numbers() {
+        assert_eq!(n("+971 50 123 4567").as_deref(), Some("+971501234567"));
+        assert_eq!(n("+971 050 123 4567").as_deref(), Some("+971501234567"));
+        assert_eq!(n("+33 6 12 34 56 78").as_deref(), Some("+33612345678"));
+        assert_eq!(n("+1 (415) 555-0123").as_deref(), Some("+14155550123"));
+        assert_eq!(n("+380 50 123 4567").as_deref(), Some("+380501234567"));
+        assert_eq!(n("+971 50 123"), None);
+        assert_eq!(n("+12"), None);
+    }
 }
