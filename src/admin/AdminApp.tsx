@@ -187,21 +187,17 @@ export default function AdminApp() {
   const path = usePath()
   const [menu, setMenu] = useState(false)
 
-  // The dashboard is English and left-to-right, whatever the site language.
+  // The dashboard is English and left-to-right whatever the site language
+  // (I18nProvider and Shell switch <html> and React Aria for /admin paths).
   useEffect(() => {
-    const html = document.documentElement
-    const prev = { dir: html.dir, lang: html.lang, title: document.title }
-    html.dir = 'ltr'
-    html.lang = 'en'
+    const prev = document.title
     document.title = 'ARYS Admin'
     const robots = document.createElement('meta')
     robots.name = 'robots'
     robots.content = 'noindex, nofollow'
     document.head.appendChild(robots)
     return () => {
-      html.dir = prev.dir
-      html.lang = prev.lang
-      document.title = prev.title
+      document.title = prev
       robots.remove()
     }
   }, [])

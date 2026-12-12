@@ -26,7 +26,7 @@ use crate::data::INTEREST_IDS;
 use crate::email;
 use crate::error::{ApiError, ApiResult, bad, ok_json};
 use crate::input::{id_list, ip_hash, read_json, require_same_origin, required, text, user_agent};
-use crate::util::{flag, is_email, json_strings, normalize_phone, PHONE_ERROR};
+use crate::util::{PHONE_ERROR, flag, is_email, json_strings, normalize_phone};
 
 pub const COOKIE: &str = "__Host-arys";
 const SESSION_DAYS: u32 = 30;
@@ -415,8 +415,13 @@ pub async fn register(
     if count(&state, "SELECT COUNT(*) AS n FROM users WHERE ip_hash = ?1 AND source = 'register' AND created_at > datetime('now', '-10 minutes')", &[ip.as_str().into()]).await? >= 5.0 {
         return Err(ApiError::TooMany);
     }
-    if super_emails(&state).iter().any(|s| s.eq_ignore_ascii_case(&email)) {
-        return Err(ApiError::Conflict("This email is reserved. Please sign in."));
+    if super_emails(&state)
+        .iter()
+        .any(|s| s.eq_ignore_ascii_case(&email))
+    {
+        return Err(ApiError::Conflict(
+            "This email is reserved. Please sign in.",
+        ));
     }
     if load_user_by_email(&state, &email).await?.is_some() {
         return Err(ApiError::Conflict(
@@ -491,9 +496,16 @@ pub async fn request_code(
     if recent_email >= 3.0 || recent_ip >= 10.0 {
         return Err(ApiError::TooMany);
     }
-    let today = count(&state, "SELECT COUNT(*) AS n FROM login_codes WHERE created_at > datetime('now', '-1 day')", &[]).await?;
+    let today = count(
+        &state,
+        "SELECT COUNT(*) AS n FROM login_codes WHERE created_at > datetime('now', '-1 day')",
+        &[],
+    )
+    .await?;
     if today >= email::daily_cap(&state.env) {
-        return Err(bad("We've sent a lot of codes today. Please sign in with your password, or try again tomorrow."));
+        return Err(bad(
+            "We've sent a lot of codes today. Please sign in with your password, or try again tomorrow.",
+        ));
     }
     let existing = load_user_by_email(&state, &email_addr).await?;
     // Disabled accounts get nothing, but the answer is the same either way.
@@ -515,7 +527,9 @@ pub async fn request_code(
             .await?;
         if let Err(e) = email::send_login_code(&state.env, &email_addr, &code, &lang).await {
             worker::console_error!("login code email failed: {e}");
-            return Err(ApiError::Internal("We couldn't send the email right now. Please try again in a minute.".into()));
+            return Err(ApiError::Internal(
+                "We couldn't send the email right now. Please try again in a minute.".into(),
+            ));
         }
     }
     Ok(ok_json(json!({ "ok": true })))
@@ -572,9 +586,8 @@ pub async fn verify_code(
     let row = match load_user_by_email(&state, &email_addr).await? {
         Some(r) => r,
         None => {
-            let name = text(&body, "name", 80, false)?.unwrap_or_else(|| {
-                email_addr.split('@').next().unwrap_or("Friend").to_string()
-            });
+            let name = text(&body, "name", 80, false)?
+                .unwrap_or_else(|| email_addr.split('@').next().unwrap_or("Friend").to_string());
             let interests = id_list(&body, "interests", &INTEREST_IDS);
             db.prepare("INSERT INTO users (email, name, interests, lang, source, ip_hash, email_verified) VALUES (?1, ?2, ?3, ?4, 'email', ?5, 1)")
                 .bind(&[
@@ -599,7 +612,10 @@ pub async fn verify_code(
         .bind(&[(user.id as f64).into()])?
         .run()
         .await?;
-    let user = User { email_verified: true, ..user };
+    let user = User {
+        email_verified: true,
+        ..user
+    };
     let cookie = start_session(&state, user.id, &headers, "code").await?;
     if user.is_admin {
         audit(&state, &user, "login", "", "email code").await;

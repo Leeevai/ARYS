@@ -106,10 +106,12 @@ function Routes() {
 }
 
 function Shell() {
-  const { dir, lang } = useI18n()
+  const { dir: siteDir, lang } = useI18n()
+  const admin = usePath().startsWith('/admin')
+  const dir = admin ? 'ltr' : siteDir
   return (
     // BoardUI DirectionProvider: keeps React Aria keyboard + date formatting in step with EN/AR
-    <DirectionProvider locale={lang === 'ar' ? 'ar-LB-u-nu-latn' : 'en-GB'}>
+    <DirectionProvider locale={!admin && lang === 'ar' ? 'ar-LB-u-nu-latn' : 'en-GB'}>
       <Routes />
       <AuthDialog />
       <Toaster

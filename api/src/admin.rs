@@ -40,7 +40,8 @@ use crate::error::{ApiError, ApiResult, bad, ok_json};
 use crate::input::{boolean, one_of, read_json, require_same_origin, required, text, text_list};
 use crate::public::{EventRow, load_events};
 use crate::util::{
-    b, beirut_short, csv_cell, is_email, is_slug, normalize_phone, PHONE_ERROR, json_strings, now_ms, parse_ms, slugify,
+    PHONE_ERROR, b, beirut_short, csv_cell, is_email, is_slug, json_strings, normalize_phone,
+    now_ms, parse_ms, slugify,
 };
 
 const MAX_IMAGE_BYTES: usize = 2_000_000;

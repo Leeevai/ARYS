@@ -234,7 +234,7 @@ export function Faq() {
 export function Contact() {
   const { t } = useI18n()
   const cards = [
-    { href: whatsappUrl(t.contact.hello), label: t.contact.whatsapp, sub: t.contact.whatsappSub, icon: <BrandIcon name="whatsapp" className="size-7" />, cls: 'bg-mint' },
+    { href: whatsappUrl(t.contact.hello), label: t.contact.whatsapp, sub: SITE.phoneDisplay || t.contact.whatsappSub, icon: <BrandIcon name="whatsapp" className="size-7" />, cls: 'bg-mint' },
     { href: mailtoUrl('Hello ARYS', t.contact.hello), label: t.contact.email, sub: SITE.email, icon: <Mail className="size-7" />, cls: 'bg-sun' },
     { href: SITE.socials.instagram.url, label: t.contact.instagram, sub: SITE.socials.instagram.handle, icon: <BrandIcon name="instagram" className="size-7" />, cls: 'bg-bubble' },
   ]

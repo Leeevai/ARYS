@@ -1,0 +1,11 @@
+// Cloudflare Pages project for the website (https://arys-lb.pages.dev).
+// Deployed by GitHub Actions: `wrangler pages deploy` (see .github/workflows/ci.yml).
+// The Rust API lives in ./api (its own wrangler.jsonc) and is reached through the
+// API service binding from functions/api/[[path]].ts.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "arys-lb",
+  "pages_build_output_dir": "./dist",
+  "compatibility_date": "2026-11-01",
+  "services": [{ "binding": "API", "service": "arys" }]
+}

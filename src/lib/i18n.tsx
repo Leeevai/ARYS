@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { DICTIONARIES, type Dict } from './dictionary'
 import type { Lang } from './utils'
 import type { L, LList } from '../data/events'
+import { usePath } from './router'
 
 interface I18n {
   lang: Lang
@@ -31,17 +32,19 @@ function initialLang(): Lang {
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(initialLang)
+  // the admin dashboard is always English, left-to-right
+  const admin = usePath().startsWith('/admin')
 
   useEffect(() => {
     const html = document.documentElement
-    html.lang = lang
-    html.dir = lang === 'ar' ? 'rtl' : 'ltr'
+    html.lang = admin ? 'en' : lang
+    html.dir = !admin && lang === 'ar' ? 'rtl' : 'ltr'
     try {
       localStorage.setItem(KEY, lang)
     } catch {
       /* ignore */
     }
-  }, [lang])
+  }, [lang, admin])
 
   const setLang = useCallback((l: Lang) => setLangState(l), [])
   const toggle = useCallback(() => setLangState((l) => (l === 'en' ? 'ar' : 'en')), [])

@@ -23,7 +23,7 @@ use crate::input::{
     check_form_origin, cors_headers, id_list, ip_hash, is_bot, lang, one_of, read_json, required,
     text,
 };
-use crate::util::{flag, is_email, json_strings, normalize_phone, PHONE_ERROR};
+use crate::util::{PHONE_ERROR, flag, is_email, json_strings, normalize_phone};
 
 /* ---------------- events ---------------- */
 
@@ -126,10 +126,8 @@ pub async fn load_events(state: &AppState, include_unpublished: bool) -> ApiResu
 pub async fn events(State(state): State<AppState>) -> ApiResult {
     let list = load_events(&state, false).await?;
     let mut res = axum::Json(json!({ "events": list })).into_response();
-    res.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-cache"),
-    );
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     Ok(res)
 }
 

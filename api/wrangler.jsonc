@@ -8,7 +8,8 @@
   "main": "build/index.js",
   "compatibility_date": "2026-11-01",
   "account_id": "1d79bc66b16f57c16c28621ec317cafc",
-  "workers_dev": true,
+  // no public workers.dev URL: only the website (Pages) reaches the API
+  "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": true },
   "build": {
@@ -23,15 +24,19 @@
       "migrations_dir": "migrations"
     }
   ],
+  // keep variables added in the Cloudflare dashboard when CI deploys
+  "keep_vars": true,
   "vars": {
-    // Extra websites allowed to post the public forms (comma separated).
-    "ALLOWED_ORIGINS": "https://leeevai.github.io"
-    // EMAIL_FROM: set to e.g. "ARYS <hello@your-domain>" together with the
-    // RESEND_API_KEY secret to switch on email sign-in codes.
+    // Websites allowed to post the public forms (comma separated).
+    "ALLOWED_ORIGINS": "https://arys-lb.pages.dev"
   }
-  // Secrets (set with `npx wrangler secret put <NAME>` from this folder, never committed):
+  // Secrets (Cloudflare dashboard → Workers & Pages → arys → Settings → Variables and
+  // Secrets, or `npx wrangler secret put <NAME>` from this folder; never committed):
   //   PASSWORD_PEPPER     random string mixed into every password hash
   //   SUPER_ADMIN_EMAILS  comma-separated emails that always have every permission
   //   IP_SALT             random string used to hash visitor IPs for rate limiting
-  //   RESEND_API_KEY      optional, enables email sign-in codes
+  // Email sign-in codes (free, no domain needed), both optional:
+  //   BREVO_API_KEY       Brevo → SMTP & API → API keys (free plan: 300 emails/day)
+  //   EMAIL_FROM          the sender you verified in Brevo, e.g. "ARYS <arys.lb@gmail.com>"
+  //   (RESEND_API_KEY works instead of Brevo once you own a domain)
 }

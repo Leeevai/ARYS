@@ -62,7 +62,8 @@ pub async fn send_login_code(
 ) -> worker::Result<()> {
     let provider =
         provider(env).ok_or_else(|| worker::Error::RustError("no email provider".into()))?;
-    let from = var(env, "EMAIL_FROM").ok_or_else(|| worker::Error::RustError("EMAIL_FROM".into()))?;
+    let from =
+        var(env, "EMAIL_FROM").ok_or_else(|| worker::Error::RustError("EMAIL_FROM".into()))?;
     let (from_name, from_email) = split_from(&from);
     let ar = lang == "ar";
     let subject = if ar {
@@ -106,7 +107,8 @@ pub async fn send_login_code(
         }
         Provider::Resend(key) => {
             headers.set("authorization", &format!("Bearer {key}"))?;
-            let body = json!({ "from": from, "to": [to], "subject": subject, "html": html, "text": text });
+            let body =
+                json!({ "from": from, "to": [to], "subject": subject, "html": html, "text": text });
             ("https://api.resend.com/emails".to_string(), body)
         }
     };

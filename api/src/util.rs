@@ -23,13 +23,15 @@ struct PhoneCountry {
 /// Shared with the website: src/data/phones.json (Lebanon first).
 fn phone_countries() -> &'static [PhoneCountry] {
     static C: std::sync::OnceLock<Vec<PhoneCountry>> = std::sync::OnceLock::new();
-    C.get_or_init(|| serde_json::from_str(include_str!("../../src/data/phones.json")).unwrap_or_default())
+    C.get_or_init(|| {
+        serde_json::from_str(include_str!("../../src/data/phones.json")).unwrap_or_default()
+    })
 }
 
 fn fits(c: &PhoneCountry, nsn: &str) -> bool {
-    c.rules
-        .iter()
-        .any(|(prefix, min, max)| nsn.starts_with(prefix.as_str()) && (*min..=*max).contains(&nsn.len()))
+    c.rules.iter().any(|(prefix, min, max)| {
+        nsn.starts_with(prefix.as_str()) && (*min..=*max).contains(&nsn.len())
+    })
 }
 
 /// Validate a phone number and return it as E.164 (`+96171123456`).
@@ -44,7 +46,16 @@ pub fn normalize_phone(input: &str) -> Option<String> {
             '\u{0660}'..='\u{0669}' => raw.push(char::from(b'0' + (c as u32 - 0x0660) as u8)),
             '\u{06F0}'..='\u{06F9}' => raw.push(char::from(b'0' + (c as u32 - 0x06F0) as u8)),
             '+' if raw.is_empty() && !plus => plus = true,
-            ' ' | '-' | '(' | ')' | '.' | '/' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {}
+            ' '
+            | '-'
+            | '('
+            | ')'
+            | '.'
+            | '/'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}' => {}
             _ => return None,
         }
     }
@@ -76,11 +87,14 @@ pub fn normalize_phone(input: &str) -> Option<String> {
             let nsn = rest.strip_prefix('0').unwrap_or(rest);
             fits(c, nsn).then(|| format!("+{}{nsn}", c.dial))
         }
-        None => ((8..=15).contains(&intl.len()) && !intl.starts_with('0')).then(|| format!("+{intl}")),
+        None => {
+            ((8..=15).contains(&intl.len()) && !intl.starts_with('0')).then(|| format!("+{intl}"))
+        }
     }
 }
 
-pub const PHONE_ERROR: &str = "Please enter a valid phone number, e.g. 03 123 456, 71 123 456 or +971 50 123 4567";
+pub const PHONE_ERROR: &str =
+    "Please enter a valid phone number, e.g. 03 123 456, 71 123 456 or +971 50 123 4567";
 
 pub fn is_email(s: &str) -> bool {
     if s.chars().any(char::is_whitespace) {
