@@ -39,21 +39,6 @@ pub fn is_email(s: &str) -> bool {
     !local.is_empty() && !host.is_empty() && tld.chars().count() >= 2
 }
 
-pub fn esc(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
 /// CSV cell, guarding against spreadsheet formula injection
 /// (plain phone numbers such as +961 3 555 666 are left as they are).
 pub fn csv_cell(s: &str) -> String {
@@ -78,25 +63,6 @@ pub fn sha256_hex(s: &str) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
-}
-
-/// Constant-time comparison (both sides hashed first so lengths match).
-pub fn ct_eq(a: &str, b: &str) -> bool {
-    let (ha, hb) = (Sha256::digest(a.as_bytes()), Sha256::digest(b.as_bytes()));
-    ha.iter()
-        .zip(hb.iter())
-        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-        == 0
-}
-
-pub fn wa_link(phone: &str) -> String {
-    format!(
-        "https://wa.me/{}",
-        phone
-            .chars()
-            .filter(char::is_ascii_digit)
-            .collect::<String>()
-    )
 }
 
 /* ---------- dates (via the JavaScript Intl API, which knows Beirut's DST rules) ---------- */
@@ -130,20 +96,6 @@ pub fn fmt_date(ms: f64, time_zone: &str, opts: &[(&str, &str)]) -> String {
         .unwrap_or_default()
 }
 
-/// "12 Dec, 14:05" in Beirut time.
-pub fn beirut(utc: &str) -> String {
-    fmt_date(
-        parse_ms(utc),
-        "Asia/Beirut",
-        &[
-            ("day", "numeric"),
-            ("month", "short"),
-            ("hour", "2-digit"),
-            ("minute", "2-digit"),
-        ],
-    )
-}
-
 /// "12/12/2026, 14:05" in Beirut time, for CSV files.
 pub fn beirut_short(utc: &str) -> String {
     fmt_date(
@@ -159,4 +111,43 @@ pub fn iso_day(ms: f64) -> String {
         .to_iso_string()
         .into();
     iso.get(..10).unwrap_or_default().to_string()
+}
+
+pub fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Parse a JSON array of strings stored in a TEXT column.
+pub fn json_strings(s: &str) -> Vec<String> {
+    serde_json::from_str::<Vec<String>>(s).unwrap_or_default()
+}
+
+/// SQLite stores booleans as 0/1 numbers.
+pub fn flag(v: f64) -> bool {
+    v != 0.0
+}
+
+pub fn b(v: bool) -> f64 {
+    if v { 1.0 } else { 0.0 }
+}
+
+/// URL-friendly slug: "ARYS Christmas Village 2026" -> "arys-christmas-village-2026".
+pub fn slugify(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').chars().take(60).collect()
+}
+
+pub fn is_slug(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 80
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !s.starts_with('-')
 }

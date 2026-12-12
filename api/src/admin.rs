@@ -1,34 +1,606 @@
-//! Password-protected admin dashboard (HTTP Basic auth: user "admin",
-//! password = the ADMIN_PASSWORD secret).
+//! Admin JSON API. Every endpoint checks the signed-in user's permissions;
+//! every write also passes the same-origin (CSRF) check and is audit-logged.
 //!
-//!   GET  /admin                              overview · tent requests · ARYS family
-//!   POST /admin/tent-requests/{id}           update status + private note
-//!   POST /admin/tent-requests/{id}/delete    remove a request
-//!   POST /admin/signups/{id}/delete          remove a sign-up
-//!   GET  /admin/export/{tent-requests|signups}.csv
+//!   GET    /api/admin/overview                     any admin
+//!   GET    /api/admin/events                       events
+//!   POST   /api/admin/events                       events
+//!   PUT    /api/admin/events/{id}                  events
+//!   DELETE /api/admin/events/{id}                  events
+//!   POST   /api/admin/events/{id}/images           events   (raw image bytes)
+//!   PUT    /api/admin/events/{id}/cover            events
+//!   DELETE /api/admin/images/{id}                  events
+//!   GET    /api/admin/tent-requests                tents
+//!   PATCH  /api/admin/tent-requests/{id}           tents
+//!   DELETE /api/admin/tent-requests/{id}           tents
+//!   GET    /api/admin/users?kind=members|admins    members / admins
+//!   POST   /api/admin/users                        admins
+//!   PATCH  /api/admin/users/{id}                   admins
+//!   POST   /api/admin/users/{id}/password          admins
+//!   DELETE /api/admin/users/{id}                   members (members) / admins (admins)
+//!   GET    /api/admin/audit                        admins
+//!   GET    /api/admin/export/{tent-requests|members}.csv
 
 use std::collections::HashMap;
-use std::fmt::Write as _;
 
 use axum::{
-    Form,
-    extract::{Path, State},
-    http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
+    body::Bytes,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
-use base64::Engine as _;
 use serde::Deserialize;
+use serde_json::{Value, json};
+use worker::wasm_bindgen::JsValue;
 
 use crate::AppState;
-use crate::api::self_origin;
-use crate::data::{
-    INTEREST_IDS, TENT_STATUSES, TENT_TYPE_IDS, event_title, events, label, status_color,
-    tent_label,
-};
+use crate::auth::{Perm, User, UserRow, audit, new_password_hash, require_admin, super_emails};
+use crate::crypto::random_bytes;
+use crate::data::{SEASONS, TAG_IDS, TENT_STATUSES, VENDOR_STATES, label, tent_label};
+use crate::error::{ApiError, ApiResult, bad, ok_json};
+use crate::input::{boolean, one_of, read_json, require_same_origin, required, text, text_list};
+use crate::public::{EventRow, load_events};
 use crate::util::{
-    beirut, beirut_short, csv_cell, ct_eq, esc, fmt_date, is_email, iso_day, now_ms, parse_ms,
-    wa_link,
+    b, beirut_short, csv_cell, is_email, is_phone, is_slug, json_strings, now_ms, parse_ms, slugify,
 };
+
+const MAX_IMAGE_BYTES: usize = 2_000_000;
+const MAX_IMAGES_PER_EVENT: f64 = 24.0;
+
+fn db(state: &AppState) -> worker::Result<worker::D1Database> {
+    state.env.d1("DB")
+}
+
+fn num(v: i64) -> JsValue {
+    JsValue::from(v as f64)
+}
+
+async fn scalar(state: &AppState, sql: &str, args: &[JsValue]) -> ApiResult<f64> {
+    Ok(db(state)?
+        .prepare(sql)
+        .bind(args)?
+        .first::<f64>(Some("n"))
+        .await?
+        .unwrap_or(0.0))
+}
+
+/* ---------------- overview ---------------- */
+
+#[derive(Deserialize)]
+struct Count {
+    k: String,
+    n: f64,
+}
+
+#[worker::send]
+pub async fn overview(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+    require_admin(&state, &headers, None).await?;
+    let d = db(&state)?;
+    let q = |sql: &str| d.prepare(sql);
+    let r = d
+        .batch(vec![
+            q("SELECT (SELECT COUNT(*) FROM tent_requests WHERE status = 'new') AS newTents, (SELECT COUNT(*) FROM tent_requests WHERE status = 'confirmed') AS confirmedTents, (SELECT COUNT(*) FROM tent_requests) AS totalTents, (SELECT COUNT(*) FROM users WHERE is_admin = 0) AS members, (SELECT COUNT(*) FROM users WHERE is_admin = 0 AND created_at >= datetime('now', '-7 days')) AS joinedWeek, (SELECT COUNT(*) FROM events WHERE published = 1 AND datetime(end_at) >= datetime('now')) AS upcomingEvents, (SELECT COUNT(*) FROM users WHERE is_admin = 1) AS admins"),
+            q("SELECT date(created_at) AS k, COUNT(*) AS n FROM users WHERE is_admin = 0 AND created_at >= date('now', '-29 days') GROUP BY k"),
+            q("SELECT date(created_at) AS k, COUNT(*) AS n FROM tent_requests WHERE created_at >= date('now', '-29 days') GROUP BY k"),
+            q("SELECT event_slug || ':' || status AS k, COUNT(*) AS n FROM tent_requests GROUP BY event_slug, status"),
+            q("SELECT j.value AS k, COUNT(*) AS n FROM users, json_each(users.interests) AS j GROUP BY j.value"),
+            q("SELECT tent_type AS k, COUNT(*) AS n FROM tent_requests GROUP BY tent_type"),
+            q("SELECT lang AS k, COUNT(*) AS n FROM users WHERE is_admin = 0 GROUP BY lang"),
+            q("SELECT * FROM events ORDER BY datetime(start_at)"),
+        ])
+        .await?;
+    let kpis: Value = r[0]
+        .results::<Value>()?
+        .into_iter()
+        .next()
+        .unwrap_or(json!({}));
+    let map = |i: usize| -> ApiResult<HashMap<String, f64>> {
+        Ok(r[i]
+            .results::<Count>()?
+            .into_iter()
+            .map(|c| (c.k, c.n))
+            .collect())
+    };
+    let (members_daily, tents_daily, by_status, interests, tent_types, langs) =
+        (map(1)?, map(2)?, map(3)?, map(4)?, map(5)?, map(6)?);
+    let events = r[7].results::<EventRow>()?;
+
+    let now = now_ms();
+    let daily: Vec<Value> = (0..30)
+        .rev()
+        .map(|i| {
+            let day = crate::util::iso_day(now - i as f64 * 86_400_000.0);
+            json!({ "day": day, "members": members_daily.get(&day).copied().unwrap_or(0.0) as i64, "tents": tents_daily.get(&day).copied().unwrap_or(0.0) as i64 })
+        })
+        .collect();
+    let festivals: Vec<Value> = events
+        .iter()
+        .map(|e| {
+            let counts: serde_json::Map<String, Value> =
+                TENT_STATUSES.iter().map(|s| (s.to_string(), json!(by_status.get(&format!("{}:{s}", e.slug)).copied().unwrap_or(0.0) as i64))).collect();
+            let total: i64 = counts.values().filter_map(Value::as_i64).sum();
+            json!({ "slug": e.slug, "title": e.title_en, "start": e.start_at, "end": e.end_at, "season": e.season, "published": e.published != 0.0, "ended": parse_ms(&e.end_at) < now, "counts": counts, "total": total })
+        })
+        .collect();
+    let to_list = |m: &HashMap<String, f64>| -> Vec<Value> {
+        let mut v: Vec<(String, f64)> = m.iter().map(|(k, n)| (k.clone(), *n)).collect();
+        v.sort_by(|a, b| b.1.total_cmp(&a.1));
+        v.into_iter()
+            .map(|(k, n)| json!({ "id": k, "n": n as i64 }))
+            .collect()
+    };
+    Ok(ok_json(json!({
+        "kpis": kpis,
+        "daily": daily,
+        "festivals": festivals,
+        "interests": to_list(&interests),
+        "tentTypes": to_list(&tent_types),
+        "langs": { "en": langs.get("en").copied().unwrap_or(0.0) as i64, "ar": langs.get("ar").copied().unwrap_or(0.0) as i64 },
+    })))
+}
+
+/* ---------------- events ---------------- */
+
+struct EventInput {
+    slug: Option<String>,
+    season: String,
+    loc: Vec<(&'static str, String)>,
+    maps_query: String,
+    highlights_en: Vec<String>,
+    highlights_ar: Vec<String>,
+    tags: Vec<String>,
+    vendors: String,
+    start_at: String,
+    end_at: String,
+    published: bool,
+}
+
+fn localized(body: &Value, field: &str, lang: &str, max: usize, req: bool) -> ApiResult<String> {
+    let v = body.get(field).cloned().unwrap_or(Value::Null);
+    let label = format!("{field} ({lang})");
+    let inner = json!({ label.as_str(): v.get(lang).cloned().unwrap_or(Value::Null) });
+    Ok(text(&inner, &label, max, req)?.unwrap_or_default())
+}
+
+fn iso_time(body: &Value, field: &str) -> ApiResult<String> {
+    let s = required(body, field, 40)?;
+    let has_offset = s.ends_with('Z')
+        || s.get(s.len().saturating_sub(6)..)
+            .is_some_and(|t| t.starts_with('+') || t.starts_with('-'));
+    if !s.contains('T') || !has_offset || parse_ms(&s).is_nan() {
+        return Err(bad(format!(
+            "{field} must be a date and time like 2026-12-11T16:00:00+02:00"
+        )));
+    }
+    Ok(s)
+}
+
+fn parse_event(body: &Value) -> ApiResult<EventInput> {
+    let slug = text(body, "slug", 80, false)?;
+    if let Some(s) = &slug
+        && !is_slug(s)
+    {
+        return Err(bad(
+            "slug may only use lowercase letters, numbers and dashes",
+        ));
+    }
+    let season = one_of(body, "season", &SEASONS)?;
+    let mut loc = vec![];
+    for (field, max, req) in [
+        ("title", 120, true),
+        ("tagline", 300, false),
+        ("hours", 120, false),
+        ("venue", 120, false),
+        ("city", 80, false),
+    ] {
+        loc.push((field, localized(body, field, "en", max, req)?));
+        loc.push((field, localized(body, field, "ar", max, req)?));
+    }
+    let highlights = body.get("highlights").cloned().unwrap_or(json!({}));
+    let start_at = iso_time(body, "start")?;
+    let end_at = iso_time(body, "end")?;
+    if parse_ms(&end_at) < parse_ms(&start_at) {
+        return Err(bad("The end must be after the start"));
+    }
+    Ok(EventInput {
+        slug,
+        season,
+        loc,
+        maps_query: text(body, "mapsQuery", 200, false)?.unwrap_or_default(),
+        highlights_en: text_list(&highlights, "en", 12, 160)?,
+        highlights_ar: text_list(&highlights, "ar", 12, 160)?,
+        tags: crate::input::id_list(body, "tags", &TAG_IDS),
+        vendors: one_of(body, "vendors", &VENDOR_STATES)?,
+        start_at,
+        end_at,
+        published: boolean(body, "published").unwrap_or(true),
+    })
+}
+
+fn event_args(e: &EventInput) -> Vec<JsValue> {
+    let mut args: Vec<JsValue> = vec![e.season.as_str().into()];
+    args.extend(e.loc.iter().map(|(_, v)| JsValue::from(v.as_str())));
+    let j =
+        |v: &Vec<String>| JsValue::from(serde_json::to_string(v).unwrap_or_else(|_| "[]".into()));
+    args.extend([
+        e.maps_query.as_str().into(),
+        j(&e.highlights_en),
+        j(&e.highlights_ar),
+        j(&e.tags),
+        e.vendors.as_str().into(),
+        e.start_at.as_str().into(),
+        e.end_at.as_str().into(),
+        b(e.published).into(),
+    ]);
+    args
+}
+
+async fn event_by_id(state: &AppState, id: i64) -> ApiResult<EventRow> {
+    db(state)?
+        .prepare("SELECT * FROM events WHERE id = ?1")
+        .bind(&[num(id)])?
+        .first::<EventRow>(None)
+        .await?
+        .ok_or(ApiError::NotFound)
+}
+
+async fn one_event_json(state: &AppState, id: i64) -> ApiResult<Value> {
+    load_events(state, true)
+        .await?
+        .into_iter()
+        .find(|e| e["id"].as_i64() == Some(id))
+        .ok_or(ApiError::NotFound)
+}
+
+#[worker::send]
+pub async fn list_events(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+    require_admin(&state, &headers, Some(Perm::Events)).await?;
+    Ok(ok_json(
+        json!({ "events": load_events(&state, true).await? }),
+    ))
+}
+
+#[worker::send]
+pub async fn create_event(
+    State(state): State<AppState>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    require_same_origin(&uri, &headers)?;
+    let user = require_admin(&state, &headers, Some(Perm::Events)).await?;
+    let input = parse_event(&read_json(&headers, &body)?)?;
+    let year = input.start_at.get(..4).unwrap_or("");
+    let base = input.slug.clone().unwrap_or_else(|| {
+        let s = slugify(&input.loc[0].1);
+        if s.ends_with(year) {
+            s
+        } else {
+            format!("{s}-{year}")
+        }
+    });
+    if base.is_empty() {
+        return Err(bad("Please give the festival an English title"));
+    }
+    let mut slug = base.clone();
+    for n in 2..20 {
+        if scalar(
+            &state,
+            "SELECT COUNT(*) AS n FROM events WHERE slug = ?1",
+            &[slug.as_str().into()],
+        )
+        .await?
+            == 0.0
+        {
+            break;
+        }
+        slug = format!("{base}-{n}");
+    }
+    let mut args: Vec<JsValue> = vec![slug.as_str().into()];
+    args.extend(event_args(&input));
+    args.push(num(user.id));
+    db(&state)?
+        .prepare("INSERT INTO events (slug, season, title_en, title_ar, tagline_en, tagline_ar, hours_en, hours_ar, venue_en, venue_ar, city_en, city_ar, maps_query, highlights_en, highlights_ar, tags, vendors, start_at, end_at, published, created_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)")
+        .bind(&args)?
+        .run()
+        .await?;
+    let id = scalar(
+        &state,
+        "SELECT id AS n FROM events WHERE slug = ?1",
+        &[slug.as_str().into()],
+    )
+    .await? as i64;
+    audit(
+        &state,
+        &user,
+        "event.create",
+        &format!("event:{slug}"),
+        &input.loc[0].1,
+    )
+    .await;
+    Ok((
+        StatusCode::CREATED,
+        axum::Json(json!({ "ok": true, "event": one_event_json(&state, id).await? })),
+    )
+        .into_response())
+}
+
+#[worker::send]
+pub async fn update_event(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    require_same_origin(&uri, &headers)?;
+    let user = require_admin(&state, &headers, Some(Perm::Events)).await?;
+    let existing = event_by_id(&state, id).await?;
+    let input = parse_event(&read_json(&headers, &body)?)?;
+    let mut args = event_args(&input);
+    args.push(num(id));
+    db(&state)?
+        .prepare("UPDATE events SET season = ?1, title_en = ?2, title_ar = ?3, tagline_en = ?4, tagline_ar = ?5, hours_en = ?6, hours_ar = ?7, venue_en = ?8, venue_ar = ?9, city_en = ?10, city_ar = ?11, maps_query = ?12, highlights_en = ?13, highlights_ar = ?14, tags = ?15, vendors = ?16, start_at = ?17, end_at = ?18, published = ?19, updated_at = datetime('now') WHERE id = ?20")
+        .bind(&args)?
+        .run()
+        .await?;
+    audit(
+        &state,
+        &user,
+        "event.update",
+        &format!("event:{}", existing.slug),
+        &input.loc[0].1,
+    )
+    .await;
+    Ok(ok_json(
+        json!({ "ok": true, "event": one_event_json(&state, id).await? }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct KeyRow {
+    key: String,
+}
+
+#[worker::send]
+pub async fn delete_event(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> ApiResult {
+    require_same_origin(&uri, &headers)?;
+    let user = require_admin(&state, &headers, Some(Perm::Events)).await?;
+    let existing = event_by_id(&state, id).await?;
+    let keys = db(&state)?
+        .prepare("SELECT key FROM event_images WHERE event_id = ?1")
+        .bind(&[num(id)])?
+        .all()
+        .await?
+        .results::<KeyRow>()?;
+    let kv = state.env.kv("IMAGES")?;
+    for k in keys {
+        kv.delete(&k.key).await?;
+    }
+    db(&state)?
+        .prepare("DELETE FROM events WHERE id = ?1")
+        .bind(&[num(id)])?
+        .run()
+        .await?;
+    audit(
+        &state,
+        &user,
+        "event.delete",
+        &format!("event:{}", existing.slug),
+        &existing.title_en,
+    )
+    .await;
+    Ok(ok_json(json!({ "ok": true })))
+}
+
+fn sniff(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Some("image/webp"),
+        [
+            _,
+            _,
+            _,
+            _,
+            b'f',
+            b't',
+            b'y',
+            b'p',
+            b'a',
+            b'v',
+            b'i',
+            b'f',
+            ..,
+        ] => Some("image/avif"),
+        _ => None,
+    }
+}
+
+#[worker::send]
+pub async fn upload_image(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Query(q): Query<HashMap<String, String>>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    require_same_origin(&uri, &headers)?;
+    let user = require_admin(&state, &headers, Some(Perm::Events)).await?;
+    let event = event_by_id(&state, id).await?;
+    if body.len() > MAX_IMAGE_BYTES {
+        return Err(ApiError::TooLarge);
+    }
+    let Some(mime) = sniff(&body) else {
+        return Err(bad("Please upload a JPEG, PNG, WebP or AVIF photo"));
+    };
+    if scalar(
+        &state,
+        "SELECT COUNT(*) AS n FROM event_images WHERE event_id = ?1",
+        &[num(id)],
+    )
+    .await?
+        >= MAX_IMAGES_PER_EVENT
+    {
+        return Err(bad("This festival already has 24 photos"));
+    }
+    let dim = |k: &str| {
+        q.get(k)
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|v| *v > 0 && *v < 20_000)
+            .map(|v| JsValue::from(v as f64))
+            .unwrap_or(JsValue::NULL)
+    };
+    let alt: String = q
+        .get("alt")
+        .map(|a| crate::util::clean(a))
+        .unwrap_or_default()
+        .chars()
+        .take(160)
+        .collect();
+    use base64::Engine as _;
+    let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random_bytes(18));
+    state
+        .env
+        .kv("IMAGES")?
+        .put_bytes(&key, &body)?
+        .metadata(json!({ "mime": mime, "event": event.slug }))?
+        .execute()
+        .await?;
+    let d = db(&state)?;
+    d.prepare("INSERT INTO event_images (event_id, key, mime, width, height, bytes, alt, sort) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, (SELECT COALESCE(MAX(sort), 0) + 1 FROM event_images WHERE event_id = ?1))")
+        .bind(&[num(id), key.as_str().into(), mime.into(), dim("w"), dim("h"), JsValue::from(body.len() as f64), alt.as_str().into()])?
+        .run()
+        .await?;
+    d.prepare("UPDATE events SET cover_image_id = COALESCE(cover_image_id, (SELECT id FROM event_images WHERE key = ?1)), updated_at = datetime('now') WHERE id = ?2")
+        .bind(&[key.as_str().into(), num(id)])?
+        .run()
+        .await?;
+    audit(
+        &state,
+        &user,
+        "event.photo.add",
+        &format!("event:{}", event.slug),
+        &format!("{} KB", body.len() / 1024),
+    )
+    .await;
+    Ok((
+        StatusCode::CREATED,
+        axum::Json(json!({ "ok": true, "event": one_event_json(&state, id).await? })),
+    )
+        .into_response())
+}
+
+#[worker::send]
+pub async fn set_cover(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    require_same_origin(&uri, &headers)?;
+    let user = require_admin(&state, &headers, Some(Perm::Events)).await?;
+    let event = event_by_id(&state, id).await?;
+    let image_id = read_json(&headers, &body)?
+        .get("imageId")
+        .and_then(Value::as_i64)
+        .ok_or(bad("imageId is required"))?;
+    if scalar(
+        &state,
+        "SELECT COUNT(*) AS n FROM event_images WHERE id = ?1 AND event_id = ?2",
+        &[num(image_id), num(id)],
+    )
+    .await?
+        == 0.0
+    {
+        return Err(ApiError::NotFound);
+    }
+    db(&state)?
+        .prepare(
+            "UPDATE events SET cover_image_id = ?1, updated_at = datetime('now') WHERE id = ?2",
+        )
+        .bind(&[num(image_id), num(id)])?
+        .run()
+        .await?;
+    audit(
+        &state,
+        &user,
+        "event.cover",
+        &format!("event:{}", event.slug),
+        "",
+    )
+    .await;
+    Ok(ok_json(
+        json!({ "ok": true, "event": one_event_json(&state, id).await? }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct ImageKeyRow {
+    key: String,
+    event_id: f64,
+}
+
+#[worker::send]
+pub async fn delete_image(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> ApiResult {
+    require_same_origin(&uri, &headers)?;
+    let user = require_admin(&state, &headers, Some(Perm::Events)).await?;
+    let d = db(&state)?;
+    let row = d
+        .prepare("SELECT key, event_id FROM event_images WHERE id = ?1")
+        .bind(&[num(id)])?
+        .first::<ImageKeyRow>(None)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    state.env.kv("IMAGES")?.delete(&row.key).await?;
+    d.prepare("DELETE FROM event_images WHERE id = ?1")
+        .bind(&[num(id)])?
+        .run()
+        .await?;
+    d.prepare("UPDATE events SET cover_image_id = (SELECT id FROM event_images WHERE event_id = ?1 ORDER BY sort, id LIMIT 1), updated_at = datetime('now') WHERE id = ?1 AND (cover_image_id = ?2 OR cover_image_id IS NULL)")
+        .bind(&[row.event_id.into(), num(id)])?
+        .run()
+        .await?;
+    let event_id = row.event_id as i64;
+    audit(
+        &state,
+        &user,
+        "event.photo.delete",
+        &format!("event:{event_id}"),
+        "",
+    )
+    .await;
+    Ok(ok_json(
+        json!({ "ok": true, "event": one_event_json(&state, event_id).await? }),
+    ))
+}
+
+/* ---------------- tent requests ---------------- */
 
 #[derive(Deserialize)]
 struct TentRow {
@@ -38,137 +610,410 @@ struct TentRow {
     brand: Option<String>,
     category: String,
     event_slug: String,
+    event_title: Option<String>,
     tent_type: String,
     lang: String,
     status: String,
     note: Option<String>,
     created_at: String,
+    updated_at: String,
 }
 
-#[derive(Deserialize)]
-struct SignupRow {
-    id: f64,
-    name: String,
-    contact: String,
-    interests: String,
-    lang: String,
-    created_at: String,
+fn tent_json(t: &TentRow) -> Value {
+    json!({
+        "id": t.id as i64, "name": t.name, "phone": t.phone, "brand": t.brand, "category": t.category,
+        "eventSlug": t.event_slug, "eventTitle": t.event_title.clone().unwrap_or_else(|| t.event_slug.clone()),
+        "tentType": t.tent_type, "lang": t.lang, "status": t.status, "note": t.note,
+        "createdAt": t.created_at, "updatedAt": t.updated_at,
+    })
 }
 
-#[derive(Deserialize)]
-struct Count {
-    k: String,
-    n: f64,
+const TENT_SELECT: &str = "SELECT t.*, e.title_en AS event_title FROM tent_requests t LEFT JOIN events e ON e.slug = t.event_slug";
+
+#[worker::send]
+pub async fn list_tents(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+    require_admin(&state, &headers, Some(Perm::Tents)).await?;
+    let rows = db(&state)?
+        .prepare(format!(
+            "{TENT_SELECT} ORDER BY t.created_at DESC LIMIT 1000"
+        ))
+        .all()
+        .await?
+        .results::<TentRow>()?;
+    Ok(ok_json(
+        json!({ "requests": rows.iter().map(tent_json).collect::<Vec<_>>() }),
+    ))
 }
 
-#[derive(Deserialize, Default)]
-struct Kpi {
-    tents: f64,
-    fresh: f64,
-    confirmed: f64,
-    signups: f64,
-    week: f64,
+#[worker::send]
+pub async fn update_tent(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    require_same_origin(&uri, &headers)?;
+    let user = require_admin(&state, &headers, Some(Perm::Tents)).await?;
+    let body = read_json(&headers, &body)?;
+    let status = one_of(&body, "status", &TENT_STATUSES)?;
+    let note = text(&body, "note", 500, false)?;
+    let d = db(&state)?;
+    d.prepare("UPDATE tent_requests SET status = ?1, note = ?2, updated_at = datetime('now') WHERE id = ?3")
+        .bind(&[status.as_str().into(), note.as_deref().map(JsValue::from).unwrap_or(JsValue::NULL), num(id)])?
+        .run()
+        .await?;
+    let row = d
+        .prepare(format!("{TENT_SELECT} WHERE t.id = ?1"))
+        .bind(&[num(id)])?
+        .first::<TentRow>(None)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    audit(
+        &state,
+        &user,
+        "tent.update",
+        &format!("tent:{id}"),
+        &format!("{} → {status}", row.name),
+    )
+    .await;
+    Ok(ok_json(json!({ "ok": true, "request": tent_json(&row) })))
 }
 
-#[derive(Deserialize)]
-pub struct TentForm {
-    status: String,
-    #[serde(default)]
-    note: String,
+#[worker::send]
+pub async fn delete_tent(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> ApiResult {
+    require_same_origin(&uri, &headers)?;
+    let user = require_admin(&state, &headers, Some(Perm::Tents)).await?;
+    db(&state)?
+        .prepare("DELETE FROM tent_requests WHERE id = ?1")
+        .bind(&[num(id)])?
+        .run()
+        .await?;
+    audit(&state, &user, "tent.delete", &format!("tent:{id}"), "").await;
+    Ok(ok_json(json!({ "ok": true })))
 }
 
-const PALETTE: [&str; 6] = [
-    "#ff3c8e", "#ff7a1a", "#ffc83d", "#1fd1a1", "#47b8ff", "#7c4dff",
-];
+/* ---------------- users & permissions ---------------- */
 
-/* ---------------- auth & responses ---------------- */
-
-fn plain(status: StatusCode, msg: &'static str) -> Response {
-    (status, [(header::CACHE_CONTROL, "no-store")], msg).into_response()
+async fn user_by_id(state: &AppState, id: i64) -> ApiResult<User> {
+    let row = db(state)?
+        .prepare("SELECT * FROM users WHERE id = ?1")
+        .bind(&[num(id)])?
+        .first::<UserRow>(None)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    Ok(row.to_user(&super_emails(state)))
 }
 
-fn auth(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
-    let Ok(password) = state.env.secret("ADMIN_PASSWORD").map(|s| s.to_string()) else {
-        return Err(plain(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Admin is not set up yet: set the ADMIN_PASSWORD secret.",
-        ));
+#[worker::send]
+pub async fn list_users(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let admins = q.get("kind").map(String::as_str) == Some("admins");
+    require_admin(
+        &state,
+        &headers,
+        Some(if admins { Perm::Admins } else { Perm::Members }),
+    )
+    .await?;
+    let rows = db(&state)?
+        .prepare("SELECT * FROM users ORDER BY created_at DESC LIMIT 5000")
+        .all()
+        .await?
+        .results::<UserRow>()?;
+    let supers = super_emails(&state);
+    let users: Vec<User> = rows
+        .iter()
+        .map(|r| r.to_user(&supers))
+        .filter(|u| u.is_admin == admins)
+        .collect();
+    Ok(ok_json(json!({ "users": users })))
+}
+
+struct PermsInput {
+    is_admin: bool,
+    events: bool,
+    tents: bool,
+    members: bool,
+    admins: bool,
+}
+
+fn perms_input(body: &Value, current: Option<&User>) -> PermsInput {
+    let p = body.get("perms").cloned().unwrap_or(json!({}));
+    let get = |k: &str, cur: bool| p.get(k).and_then(Value::as_bool).unwrap_or(cur);
+    let is_admin = boolean(body, "isAdmin").unwrap_or(current.is_some_and(|u| u.is_admin));
+    let c = current.map(|u| u.perms).unwrap_or_default();
+    let mut out = PermsInput {
+        is_admin,
+        events: get("events", c.events),
+        tents: get("tents", c.tents),
+        members: get("members", c.members),
+        admins: get("admins", c.admins),
     };
-    let decoded = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Basic "))
-        .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
-        .and_then(|b| String::from_utf8(b).ok());
-    let ok = decoded
-        .as_deref()
-        .and_then(|d| d.split_once(':'))
-        .is_some_and(|(user, pass)| user == "admin" && ct_eq(pass, &password));
-    if ok {
-        Ok(())
-    } else {
-        Err((
-            StatusCode::UNAUTHORIZED,
-            [
-                (
-                    header::WWW_AUTHENTICATE,
-                    "Basic realm=\"ARYS admin\", charset=\"UTF-8\"",
-                ),
-                (header::CACHE_CONTROL, "no-store"),
-            ],
-            "Login required",
-        )
-            .into_response())
+    if !out.is_admin {
+        out = PermsInput {
+            is_admin: false,
+            events: false,
+            tents: false,
+            members: false,
+            admins: false,
+        };
     }
+    out
 }
 
-/// Only accept form posts made by the dashboard itself (blocks cross-site tricks).
-fn same_site_post(uri: &Uri, headers: &HeaderMap) -> Result<(), Response> {
-    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
-    let site = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok());
-    let bad_origin = origin.is_some_and(|o| o != "null" && o != self_origin(uri, headers));
-    let bad_site = site.is_some_and(|s| s != "same-origin" && s != "none");
-    if bad_origin || bad_site {
-        Err(plain(StatusCode::FORBIDDEN, "Forbidden"))
-    } else {
-        Ok(())
+#[worker::send]
+pub async fn create_user(
+    State(state): State<AppState>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    require_same_origin(&uri, &headers)?;
+    let actor = require_admin(&state, &headers, Some(Perm::Admins)).await?;
+    let body = read_json(&headers, &body)?;
+    let name = required(&body, "name", 80)?;
+    let email = required(&body, "email", 160)?.to_lowercase();
+    if !is_email(&email) {
+        return Err(bad("Please enter a valid email"));
     }
-}
-
-fn back(hash: &str) -> Response {
-    (
-        StatusCode::SEE_OTHER,
-        [(header::LOCATION, format!("/admin#{hash}"))],
+    let phone = text(&body, "phone", 40, false)?;
+    if let Some(p) = &phone
+        && !is_phone(p)
+    {
+        return Err(bad("Please enter a valid phone number"));
+    }
+    if scalar(
+        &state,
+        "SELECT COUNT(*) AS n FROM users WHERE email = ?1",
+        &[email.as_str().into()],
     )
-        .into_response()
-}
-
-fn server_error(e: worker::Error) -> Response {
-    worker::console_error!("admin error: {e}");
-    plain(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "Something went wrong. Please try again.",
+    .await?
+        > 0.0
+    {
+        return Err(ApiError::Conflict(
+            "Someone already uses this email. Find them in Members to make them an admin.",
+        ));
+    }
+    let p = perms_input(&body, None);
+    let (password, hash) = new_password_hash(&state).await?;
+    db(&state)?
+        .prepare("INSERT INTO users (email, phone, name, password_hash, is_admin, can_manage_events, can_manage_tents, can_view_members, can_manage_admins, source) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'admin')")
+        .bind(&[
+            email.as_str().into(),
+            phone.as_deref().map(JsValue::from).unwrap_or(JsValue::NULL),
+            name.as_str().into(),
+            hash.as_str().into(),
+            b(p.is_admin).into(),
+            b(p.events).into(),
+            b(p.tents).into(),
+            b(p.members).into(),
+            b(p.admins).into(),
+        ])?
+        .run()
+        .await?;
+    let id = scalar(
+        &state,
+        "SELECT id AS n FROM users WHERE email = ?1",
+        &[email.as_str().into()],
     )
+    .await? as i64;
+    let user = user_by_id(&state, id).await?;
+    audit(
+        &state,
+        &actor,
+        "user.create",
+        &format!("user:{email}"),
+        if p.is_admin { "admin" } else { "member" },
+    )
+    .await;
+    Ok((
+        StatusCode::CREATED,
+        axum::Json(json!({ "ok": true, "user": user, "password": password })),
+    )
+        .into_response())
 }
 
-fn html(body: String) -> Response {
-    let mut res = (StatusCode::OK, body).into_response();
-    let h = res.headers_mut();
-    for (k, v) in [
-        ("content-type", "text/html; charset=utf-8"),
-        ("cache-control", "no-store"),
-        ("x-robots-tag", "noindex, nofollow"),
-        ("x-frame-options", "DENY"),
-        ("referrer-policy", "same-origin"),
-        (
-            "content-security-policy",
-            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+#[worker::send]
+pub async fn update_user(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    require_same_origin(&uri, &headers)?;
+    let actor = require_admin(&state, &headers, Some(Perm::Admins)).await?;
+    let target = user_by_id(&state, id).await?;
+    let body = read_json(&headers, &body)?;
+    let touches_access = body.get("isAdmin").is_some()
+        || body.get("perms").is_some()
+        || body.get("disabled").is_some();
+    if target.is_super && (touches_access || !actor.is_super) {
+        return Err(ApiError::Forbidden("Super admins always keep full access"));
+    }
+    if target.id == actor.id && touches_access {
+        return Err(ApiError::Forbidden(
+            "You can't change your own access. Ask another admin.",
+        ));
+    }
+    let name = text(&body, "name", 80, false)?.unwrap_or(target.name.clone());
+    let phone = match text(&body, "phone", 40, false)? {
+        Some(p) if !is_phone(&p) => return Err(bad("Please enter a valid phone number")),
+        Some(p) => Some(p),
+        None if body.get("phone").is_some() => None,
+        None => target.phone.clone(),
+    };
+    let p = perms_input(&body, Some(&target));
+    let disabled = boolean(&body, "disabled").unwrap_or(target.disabled);
+    let d = db(&state)?;
+    d.prepare("UPDATE users SET name = ?1, phone = ?2, is_admin = ?3, can_manage_events = ?4, can_manage_tents = ?5, can_view_members = ?6, can_manage_admins = ?7, disabled = ?8, updated_at = datetime('now') WHERE id = ?9")
+        .bind(&[
+            name.as_str().into(),
+            phone.as_deref().map(JsValue::from).unwrap_or(JsValue::NULL),
+            b(p.is_admin).into(),
+            b(p.events).into(),
+            b(p.tents).into(),
+            b(p.members).into(),
+            b(p.admins).into(),
+            b(disabled).into(),
+            num(id),
+        ])?
+        .run()
+        .await?;
+    if disabled {
+        d.prepare("DELETE FROM sessions WHERE user_id = ?1")
+            .bind(&[num(id)])?
+            .run()
+            .await?;
+    }
+    let updated = user_by_id(&state, id).await?;
+    let detail = format!(
+        "admin={} events={} tents={} members={} admins={} disabled={}",
+        updated.is_admin,
+        updated.perms.events,
+        updated.perms.tents,
+        updated.perms.members,
+        updated.perms.admins,
+        updated.disabled
+    );
+    audit(
+        &state,
+        &actor,
+        "user.update",
+        &format!(
+            "user:{}",
+            target.email.clone().unwrap_or(target.name.clone())
         ),
-    ] {
-        h.insert(k, HeaderValue::from_static(v));
-    }
-    res
+        &detail,
+    )
+    .await;
+    Ok(ok_json(json!({ "ok": true, "user": updated })))
 }
+
+#[worker::send]
+pub async fn reset_password(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> ApiResult {
+    require_same_origin(&uri, &headers)?;
+    let actor = require_admin(&state, &headers, Some(Perm::Admins)).await?;
+    let target = user_by_id(&state, id).await?;
+    if target.is_super && !actor.is_super {
+        return Err(ApiError::Forbidden(
+            "Only a super admin can reset a super admin's password",
+        ));
+    }
+    if target.email.is_none() {
+        return Err(bad(
+            "Add an email to this person first: passwords sign in with an email",
+        ));
+    }
+    let (password, hash) = new_password_hash(&state).await?;
+    let d = db(&state)?;
+    d.prepare("UPDATE users SET password_hash = ?1, updated_at = datetime('now') WHERE id = ?2")
+        .bind(&[hash.as_str().into(), num(id)])?
+        .run()
+        .await?;
+    d.prepare("DELETE FROM sessions WHERE user_id = ?1")
+        .bind(&[num(id)])?
+        .run()
+        .await?;
+    audit(
+        &state,
+        &actor,
+        "user.password.reset",
+        &format!("user:{}", target.email.clone().unwrap_or_default()),
+        "",
+    )
+    .await;
+    Ok(ok_json(json!({ "ok": true, "password": password })))
+}
+
+#[worker::send]
+pub async fn delete_user(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> ApiResult {
+    require_same_origin(&uri, &headers)?;
+    let actor = require_admin(&state, &headers, None).await?;
+    let target = user_by_id(&state, id).await?;
+    if target.is_super {
+        return Err(ApiError::Forbidden("Super admins can't be deleted"));
+    }
+    if target.id == actor.id {
+        return Err(ApiError::Forbidden(
+            "You can't delete your own account here",
+        ));
+    }
+    let needed = if target.is_admin {
+        Perm::Admins
+    } else {
+        Perm::Members
+    };
+    if !actor.can(needed) {
+        return Err(ApiError::Forbidden("You don't have permission for this"));
+    }
+    db(&state)?
+        .prepare("DELETE FROM users WHERE id = ?1")
+        .bind(&[num(id)])?
+        .run()
+        .await?;
+    audit(
+        &state,
+        &actor,
+        "user.delete",
+        &format!(
+            "user:{}",
+            target.email.clone().unwrap_or(target.name.clone())
+        ),
+        "",
+    )
+    .await;
+    Ok(ok_json(json!({ "ok": true })))
+}
+
+/* ---------------- audit log ---------------- */
+
+#[worker::send]
+pub async fn audit_log(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+    require_admin(&state, &headers, Some(Perm::Admins)).await?;
+    let rows = db(&state)?.prepare("SELECT id, user_email AS who, action, target, detail, created_at AS at FROM audit_log ORDER BY id DESC LIMIT 300").all().await?.results::<Value>()?;
+    Ok(ok_json(json!({ "entries": rows })))
+}
+
+/* ---------------- CSV exports ---------------- */
 
 fn csv(filename: &'static str, rows: Vec<Vec<String>>) -> Response {
     let mut body = String::from("\u{feff}");
@@ -194,690 +1039,97 @@ fn csv(filename: &'static str, rows: Vec<Vec<String>>) -> Response {
         .into_response()
 }
 
-fn interests_of(s: &str) -> Vec<String> {
-    serde_json::from_str::<Vec<String>>(s).unwrap_or_default()
-}
-
-/* ---------------- handlers ---------------- */
-
-#[worker::send]
-pub async fn dashboard(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(r) = auth(&state, &headers) {
-        return r;
-    }
-    match render(&state).await {
-        Ok(page) => html(page),
-        Err(e) => server_error(e),
-    }
-}
-
 #[worker::send]
 pub async fn export(
     State(state): State<AppState>,
     Path(file): Path<String>,
     headers: HeaderMap,
-) -> Response {
-    if let Err(r) = auth(&state, &headers) {
-        return r;
-    }
-    let result = async {
-        let db = state.env.d1("DB")?;
-        match file.as_str() {
-            "tent-requests.csv" => {
-                let rows = db
-                    .prepare("SELECT * FROM tent_requests ORDER BY created_at DESC")
-                    .all()
-                    .await?
-                    .results::<TentRow>()?;
-                let mut out = vec![
-                    [
-                        "id",
-                        "received_beirut",
-                        "status",
-                        "name",
-                        "phone",
-                        "brand",
-                        "sells",
-                        "festival",
-                        "tent",
-                        "language",
-                        "note",
-                    ]
-                    .map(String::from)
-                    .to_vec(),
-                ];
-                out.extend(rows.into_iter().map(|r| {
-                    vec![
-                        (r.id as i64).to_string(),
-                        beirut_short(&r.created_at),
-                        r.status,
-                        r.name,
-                        r.phone,
-                        r.brand.unwrap_or_default(),
-                        label(&r.category).to_string(),
-                        event_title(&r.event_slug),
-                        tent_label(&r.tent_type).to_string(),
-                        r.lang,
-                        r.note.unwrap_or_default(),
-                    ]
-                }));
-                Ok(csv("arys-tent-requests.csv", out))
-            }
-            "signups.csv" => {
-                let rows = db
-                    .prepare("SELECT * FROM signups ORDER BY created_at DESC")
-                    .all()
-                    .await?
-                    .results::<SignupRow>()?;
-                let mut out = vec![
-                    [
-                        "id",
-                        "joined_beirut",
-                        "name",
-                        "contact",
-                        "interests",
-                        "language",
-                    ]
-                    .map(String::from)
-                    .to_vec(),
-                ];
-                out.extend(rows.into_iter().map(|r| {
-                    let ints = interests_of(&r.interests)
+) -> ApiResult {
+    match file.as_str() {
+        "tent-requests.csv" => {
+            require_admin(&state, &headers, Some(Perm::Tents)).await?;
+            let rows = db(&state)?
+                .prepare(format!("{TENT_SELECT} ORDER BY t.created_at DESC"))
+                .all()
+                .await?
+                .results::<TentRow>()?;
+            let mut out = vec![
+                [
+                    "id",
+                    "received_beirut",
+                    "status",
+                    "name",
+                    "phone",
+                    "brand",
+                    "sells",
+                    "festival",
+                    "tent",
+                    "language",
+                    "note",
+                ]
+                .map(String::from)
+                .to_vec(),
+            ];
+            out.extend(rows.into_iter().map(|r| {
+                vec![
+                    (r.id as i64).to_string(),
+                    beirut_short(&r.created_at),
+                    label(&r.status).to_string(),
+                    r.name,
+                    r.phone,
+                    r.brand.unwrap_or_default(),
+                    label(&r.category).to_string(),
+                    r.event_title.unwrap_or(r.event_slug),
+                    tent_label(&r.tent_type).to_string(),
+                    r.lang,
+                    r.note.unwrap_or_default(),
+                ]
+            }));
+            Ok(csv("arys-tent-requests.csv", out))
+        }
+        "members.csv" => {
+            require_admin(&state, &headers, Some(Perm::Members)).await?;
+            let rows = db(&state)?
+                .prepare("SELECT * FROM users WHERE is_admin = 0 ORDER BY created_at DESC")
+                .all()
+                .await?
+                .results::<UserRow>()?;
+            let mut out = vec![
+                [
+                    "id",
+                    "joined_beirut",
+                    "name",
+                    "email",
+                    "phone",
+                    "interests",
+                    "language",
+                    "has_account",
+                ]
+                .map(String::from)
+                .to_vec(),
+            ];
+            out.extend(rows.into_iter().map(|r| {
+                vec![
+                    (r.id as i64).to_string(),
+                    beirut_short(&r.created_at),
+                    r.name,
+                    r.email.unwrap_or_default(),
+                    r.phone.unwrap_or_default(),
+                    json_strings(&r.interests)
                         .iter()
                         .map(|i| label(i).to_string())
                         .collect::<Vec<_>>()
-                        .join(", ");
-                    vec![
-                        (r.id as i64).to_string(),
-                        beirut_short(&r.created_at),
-                        r.name,
-                        r.contact,
-                        ints,
-                        r.lang,
-                    ]
-                }));
-                Ok(csv("arys-signups.csv", out))
-            }
-            _ => Ok(plain(StatusCode::NOT_FOUND, "Not found")),
+                        .join(", "),
+                    r.lang,
+                    if r.password_hash.is_some() {
+                        "yes".into()
+                    } else {
+                        "no".into()
+                    },
+                ]
+            }));
+            Ok(csv("arys-members.csv", out))
         }
+        _ => Err(ApiError::NotFound),
     }
-    .await;
-    result.unwrap_or_else(server_error)
 }
-
-#[worker::send]
-pub async fn update_tent(
-    State(state): State<AppState>,
-    Path(id): Path<u32>,
-    uri: Uri,
-    headers: HeaderMap,
-    Form(form): Form<TentForm>,
-) -> Response {
-    if let Err(r) = auth(&state, &headers).and_then(|_| same_site_post(&uri, &headers)) {
-        return r;
-    }
-    if !TENT_STATUSES.contains(&form.status.as_str()) {
-        return plain(StatusCode::BAD_REQUEST, "Bad status");
-    }
-    let note: String = form.note.trim().chars().take(500).collect();
-    let note = if note.is_empty() {
-        worker::wasm_bindgen::JsValue::NULL
-    } else {
-        note.as_str().into()
-    };
-    let result = async {
-        state
-            .env
-            .d1("DB")?
-            .prepare("UPDATE tent_requests SET status = ?1, note = ?2, updated_at = datetime('now') WHERE id = ?3")
-            .bind(&[form.status.as_str().into(), note, (id as f64).into()])?
-            .run()
-            .await?;
-        Ok::<_, worker::Error>(back("tents"))
-    }
-    .await;
-    result.unwrap_or_else(server_error)
-}
-
-#[worker::send]
-pub async fn delete_tent(
-    State(state): State<AppState>,
-    Path(id): Path<u32>,
-    uri: Uri,
-    headers: HeaderMap,
-) -> Response {
-    delete(&state, "tent_requests", id, "tents", &uri, &headers).await
-}
-
-#[worker::send]
-pub async fn delete_signup(
-    State(state): State<AppState>,
-    Path(id): Path<u32>,
-    uri: Uri,
-    headers: HeaderMap,
-) -> Response {
-    delete(&state, "signups", id, "signups", &uri, &headers).await
-}
-
-async fn delete(
-    state: &AppState,
-    table: &str,
-    id: u32,
-    hash: &str,
-    uri: &Uri,
-    headers: &HeaderMap,
-) -> Response {
-    if let Err(r) = auth(state, headers).and_then(|_| same_site_post(uri, headers)) {
-        return r;
-    }
-    let result = async {
-        state
-            .env
-            .d1("DB")?
-            .prepare(format!("DELETE FROM {table} WHERE id = ?1"))
-            .bind(&[(id as f64).into()])?
-            .run()
-            .await?;
-        Ok::<_, worker::Error>(back(hash))
-    }
-    .await;
-    result.unwrap_or_else(server_error)
-}
-
-/* ---------------- page ---------------- */
-
-async fn render(state: &AppState) -> worker::Result<String> {
-    let db = state.env.d1("DB")?;
-    let q = |sql: &str| db.prepare(sql);
-    let r = db
-        .batch(vec![
-            q("SELECT * FROM tent_requests ORDER BY created_at DESC LIMIT 500"),
-            q("SELECT * FROM signups ORDER BY created_at DESC LIMIT 500"),
-            q("SELECT (SELECT COUNT(*) FROM tent_requests) AS tents, (SELECT COUNT(*) FROM tent_requests WHERE status = 'new') AS fresh, (SELECT COUNT(*) FROM tent_requests WHERE status = 'confirmed') AS confirmed, (SELECT COUNT(*) FROM signups) AS signups, (SELECT COUNT(*) FROM signups WHERE created_at >= datetime('now', '-7 days')) AS week"),
-            q("SELECT date(created_at) AS k, COUNT(*) AS n FROM signups WHERE created_at >= date('now', '-29 days') GROUP BY k"),
-            q("SELECT date(created_at) AS k, COUNT(*) AS n FROM tent_requests WHERE created_at >= date('now', '-29 days') GROUP BY k"),
-            q("SELECT event_slug || ':' || status AS k, COUNT(*) AS n FROM tent_requests GROUP BY event_slug, status"),
-            q("SELECT j.value AS k, COUNT(*) AS n FROM signups, json_each(signups.interests) AS j GROUP BY j.value"),
-            q("SELECT tent_type AS k, COUNT(*) AS n FROM tent_requests GROUP BY tent_type"),
-            q("SELECT lang AS k, COUNT(*) AS n FROM signups GROUP BY lang"),
-        ])
-        .await?;
-    let counts = |i: usize| -> worker::Result<HashMap<String, f64>> {
-        Ok(r[i]
-            .results::<Count>()?
-            .into_iter()
-            .map(|c| (c.k, c.n))
-            .collect())
-    };
-
-    let tents = r[0].results::<TentRow>()?;
-    let signups = r[1].results::<SignupRow>()?;
-    let kpi = r[2]
-        .results::<Kpi>()?
-        .into_iter()
-        .next()
-        .unwrap_or_default();
-    let daily_signups = counts(3)?;
-    let daily_tents = counts(4)?;
-    let by_event_status = counts(5)?;
-    let by_interest = counts(6)?;
-    let by_tent_type = counts(7)?;
-    let by_lang = counts(8)?;
-    let site_url = state
-        .env
-        .var("SITE_URL")
-        .map(|v| v.to_string())
-        .unwrap_or_else(|_| "/".into());
-
-    let n = |v: f64| v as i64;
-    let mut p = String::with_capacity(64 * 1024);
-    p.push_str(r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ARYS dashboard</title><meta name="robots" content="noindex">"#);
-    p.push_str(FAVICON);
-    p.push_str("<style>");
-    p.push_str(CSS);
-    p.push_str("</style></head><body>");
-
-    // header + tabs
-    let new_badge = if kpi.fresh > 0.0 {
-        format!(r#"<span class="count">{}</span>"#, n(kpi.fresh))
-    } else {
-        String::new()
-    };
-    let _ = write!(
-        p,
-        r##"<div class="top"><div class="bar"><div class="brand"><span class="logo">ARYS</span><span class="tagline">Dashboard</span></div><a class="btn sm" href="{site}" target="_blank" rel="noreferrer">View website ↗</a></div><nav class="tabs"><a href="#overview">Overview</a><a href="#tents">Tent requests{new_badge}</a><a href="#signups">ARYS family</a></nav></div><main>"##,
-        site = esc(&site_url)
-    );
-
-    // overview
-    let _ = write!(
-        p,
-        r#"<section id="overview" class="panel"><div class="kpis"><div class="card kpi{hot}"><b>{}</b><span>new tent requests to answer</span></div><div class="card kpi"><b>{}</b><span>confirmed tents</span></div><div class="card kpi"><b>{}</b><span>tent requests in total</span></div><div class="card kpi"><b>{}</b><span>people in the ARYS family</span></div><div class="card kpi"><b>{}</b><span>joined in the last 7 days</span></div></div>"#,
-        n(kpi.fresh),
-        n(kpi.confirmed),
-        n(kpi.tents),
-        n(kpi.signups),
-        n(kpi.week),
-        hot = if kpi.fresh > 0.0 { " hot" } else { "" }
-    );
-    let interest_bars: Vec<(String, f64, &str)> = INTEREST_IDS
-        .iter()
-        .enumerate()
-        .map(|(i, id)| {
-            (
-                label(id).to_string(),
-                *by_interest.get(*id).unwrap_or(&0.0),
-                PALETTE[i],
-            )
-        })
-        .collect();
-    let _ = write!(
-        p,
-        r#"<div class="grid two"><div class="card"><h2>Last 30 days</h2>{chart}<div class="legend"><span><i style="background:#ff3c8e"></i>Sign-ups</span><span><i style="background:#7c4dff"></i>Tent requests</span></div></div><div class="card"><h2>What people love</h2>{bars}<div class="sub split"><div><b>{en}</b>English</div><div><b>{ar}</b>Arabic</div></div></div></div>"#,
-        chart = activity_chart(&daily_signups, &daily_tents),
-        bars = bar_list(&interest_bars),
-        en = n(*by_lang.get("en").unwrap_or(&0.0)),
-        ar = n(*by_lang.get("ar").unwrap_or(&0.0)),
-    );
-    let tent_bars: Vec<(String, f64, &str)> = TENT_TYPE_IDS
-        .iter()
-        .enumerate()
-        .map(|(i, id)| {
-            (
-                tent_label(id).to_string(),
-                *by_tent_type.get(*id).unwrap_or(&0.0),
-                PALETTE[(i + 2) % 6],
-            )
-        })
-        .collect();
-    let legend: String = TENT_STATUSES
-        .iter()
-        .map(|s| {
-            format!(
-                r#"<span><i style="background:{}"></i>{}</span>"#,
-                status_color(s),
-                label(s)
-            )
-        })
-        .collect();
-    let _ = write!(
-        p,
-        r#"<div class="grid two"><div class="card"><h2>Tent demand per festival</h2><ul class="fest">{fest}</ul><div class="legend">{legend}</div></div><div class="card"><h2>Tent types requested</h2>{bars}<p class="note">Times are shown in Beirut time. Data refreshes every time you open this page.</p></div></div></section>"#,
-        fest = festivals(&by_event_status),
-        bars = bar_list(&tent_bars),
-    );
-
-    // tent requests
-    let event_options: String = events()
-        .iter()
-        .map(|e| {
-            format!(
-                r#"<option value="{}">{}</option>"#,
-                esc(&e.slug),
-                esc(&e.title.en)
-            )
-        })
-        .collect();
-    let chips: String = std::iter::once(("all", "All"))
-        .chain(TENT_STATUSES.iter().map(|s| (*s, label(s))))
-        .map(|(id, l)| {
-            format!(
-                r#"<button type="button" class="chip{}" data-status="{id}">{l}</button>"#,
-                if id == "all" { " on" } else { "" }
-            )
-        })
-        .collect();
-    let _ = write!(
-        p,
-        r#"<section id="tents" class="panel" hidden><div class="toolbar"><input type="search" id="tq" placeholder="Search name, brand, phone, note…" aria-label="Search tent requests"><select id="tev" aria-label="Festival"><option value="">All festivals</option>{event_options}</select><div class="chips" id="tst">{chips}</div><a class="btn" href="/admin/export/tent-requests.csv">Download CSV</a></div>"#
-    );
-    if tents.is_empty() {
-        p.push_str(r#"<div class="empty">No tent requests yet. They appear here as soon as a vendor sends the form on the website.</div>"#);
-    } else {
-        p.push_str(r#"<div class="reqs" id="tlist">"#);
-        for t in &tents {
-            tent_card(&mut p, t);
-        }
-        p.push_str(
-            r#"</div><div class="empty" id="tnone" hidden>No requests match these filters.</div>"#,
-        );
-    }
-    p.push_str("</section>");
-
-    // sign-ups
-    let interest_options: String = INTEREST_IDS
-        .iter()
-        .map(|i| format!(r#"<option value="{i}">{}</option>"#, label(i)))
-        .collect();
-    let _ = write!(
-        p,
-        r#"<section id="signups" class="panel" hidden><div class="toolbar"><input type="search" id="sq" placeholder="Search name, phone or email…" aria-label="Search sign-ups"><select id="sint" aria-label="Interest"><option value="">All interests</option>{interest_options}</select><a class="btn" href="/admin/export/signups.csv">Download CSV</a></div>"#
-    );
-    if signups.is_empty() {
-        p.push_str(r#"<div class="empty">No sign-ups yet. People who join the ARYS family on the website appear here.</div>"#);
-    } else {
-        p.push_str(r#"<ul class="people" id="slist">"#);
-        for s in &signups {
-            signup_row(&mut p, s);
-        }
-        p.push_str(
-            r#"</ul><div class="empty" id="snone" hidden>No one matches these filters.</div>"#,
-        );
-    }
-    p.push_str("</section></main><script>");
-    p.push_str(JS);
-    p.push_str("</script></body></html>");
-    Ok(p)
-}
-
-fn activity_chart(signups: &HashMap<String, f64>, tents: &HashMap<String, f64>) -> String {
-    let now = now_ms();
-    let days: Vec<(String, f64, f64)> = (0..30)
-        .rev()
-        .map(|i| {
-            let day = iso_day(now - i as f64 * 86_400_000.0);
-            let s = *signups.get(&day).unwrap_or(&0.0);
-            let t = *tents.get(&day).unwrap_or(&0.0);
-            (day, s, t)
-        })
-        .collect();
-    let max = days.iter().map(|(_, s, t)| s + t).fold(1.0_f64, f64::max);
-    let (w, h) = (30.0 * 22.0, 150.0);
-    let mut svg = format!(
-        r#"<svg class="chart" viewBox="0 0 {w} {}" role="img" aria-label="Sign-ups and tent requests per day, last 30 days">"#,
-        h + 22.0
-    );
-    for (i, (day, s, t)) in days.iter().enumerate() {
-        let x = i as f64 * 22.0 + 3.0;
-        let hs = s / max * (h - 20.0);
-        let ht = t / max * (h - 20.0);
-        let date_label = fmt_date(
-            parse_ms(&format!("{day}T12:00:00Z")),
-            "UTC",
-            &[("day", "numeric"), ("month", "short")],
-        );
-        let _ = write!(
-            svg,
-            r#"<g><title>{date_label}: {} sign-ups, {} tent requests</title><rect x="{x}" y="0" width="16" height="{h}" fill="transparent"/>"#,
-            *s as i64, *t as i64
-        );
-        if hs > 0.0 {
-            let _ = write!(
-                svg,
-                r##"<rect x="{x}" y="{}" width="16" height="{hs}" rx="3" fill="#ff3c8e"/>"##,
-                h - hs
-            );
-        }
-        if ht > 0.0 {
-            let _ = write!(
-                svg,
-                r##"<rect x="{x}" y="{}" width="16" height="{ht}" rx="3" fill="#7c4dff"/>"##,
-                h - hs - ht
-            );
-        }
-        if hs == 0.0 && ht == 0.0 {
-            let _ = write!(
-                svg,
-                r##"<rect x="{x}" y="{}" width="16" height="3" rx="1.5" fill="#eadfce"/>"##,
-                h - 3.0
-            );
-        }
-        if i % 5 == 4 || i == 29 {
-            // keep the last label inside the chart
-            let (tx, anchor) = if i == 29 {
-                (x + 16.0, "end")
-            } else {
-                (x + 8.0, "middle")
-            };
-            let _ = write!(
-                svg,
-                r#"<text x="{tx}" y="{}" text-anchor="{anchor}">{}</text>"#,
-                h + 16.0,
-                esc(&date_label)
-            );
-        }
-        svg.push_str("</g>");
-    }
-    svg.push_str("</svg>");
-    svg
-}
-
-fn bar_list(rows: &[(String, f64, &str)]) -> String {
-    let max = rows.iter().map(|r| r.1).fold(1.0_f64, f64::max);
-    let mut out = String::from(r#"<ul class="bars">"#);
-    for (l, v, color) in rows {
-        let _ = write!(
-            out,
-            r#"<li><span class="bl">{}</span><span class="bt"><span style="width:{}%;background:{color}"></span></span><b>{}</b></li>"#,
-            esc(l),
-            v / max * 100.0,
-            *v as i64
-        );
-    }
-    out.push_str("</ul>");
-    out
-}
-
-fn festivals(by_event_status: &HashMap<String, f64>) -> String {
-    let now = now_ms();
-    let mut out = String::new();
-    for e in events() {
-        let counts: Vec<(&str, f64)> = TENT_STATUSES
-            .iter()
-            .map(|s| {
-                (
-                    *s,
-                    *by_event_status
-                        .get(&format!("{}:{s}", e.slug))
-                        .unwrap_or(&0.0),
-                )
-            })
-            .collect();
-        let total: f64 = counts.iter().map(|c| c.1).sum();
-        let ended = parse_ms(&e.end) < now;
-        let start = fmt_date(
-            parse_ms(&e.start),
-            "Asia/Beirut",
-            &[("day", "numeric"), ("month", "short")],
-        );
-        let end = fmt_date(
-            parse_ms(&e.end),
-            "Asia/Beirut",
-            &[("day", "numeric"), ("month", "short"), ("year", "numeric")],
-        );
-        let bar: String = if total > 0.0 {
-            counts
-                .iter()
-                .filter(|c| c.1 > 0.0)
-                .map(|(s, v)| {
-                    format!(
-                        r#"<span style="flex:{v};background:{}" title="{}: {}"></span>"#,
-                        status_color(s),
-                        label(s),
-                        *v as i64
-                    )
-                })
-                .collect()
-        } else {
-            r#"<span class="none"></span>"#.into()
-        };
-        let fresh = counts[0].1;
-        let _ = write!(
-            out,
-            r#"<li class="{cls}"><div><b>{title}</b><small>{city} · {start} – {end}{ended}</small></div><div class="fest-r"><span class="stack">{bar}</span><span class="fn"><b>{total}</b> {word}{fresh}</span></div></li>"#,
-            cls = if ended { "ended" } else { "" },
-            title = esc(&e.title.en),
-            city = esc(&e.city.en),
-            ended = if ended { " · ended" } else { "" },
-            total = total as i64,
-            word = if total == 1.0 { "request" } else { "requests" },
-            fresh = if fresh > 0.0 {
-                format!(" · <em>{} new</em>", fresh as i64)
-            } else {
-                String::new()
-            },
-        );
-    }
-    out
-}
-
-fn tent_card(p: &mut String, r: &TentRow) {
-    let id = r.id as i64;
-    let search = format!(
-        "{} {} {} {} {}",
-        r.name,
-        r.brand.as_deref().unwrap_or(""),
-        r.phone,
-        event_title(&r.event_slug),
-        r.note.as_deref().unwrap_or("")
-    )
-    .to_lowercase();
-    let options: String = TENT_STATUSES
-        .iter()
-        .map(|s| {
-            format!(
-                r#"<option value="{s}"{}>{}</option>"#,
-                if *s == r.status { " selected" } else { "" },
-                label(s)
-            )
-        })
-        .collect();
-    let _ = write!(
-        p,
-        r#"<article class="req" data-search="{search}" data-event="{event}" data-status="{status}"><header><div><h3>{name}</h3>{brand}</div><span class="pill" style="background:{color}">{status_label}</span></header><dl><div><dt>Festival</dt><dd>{festival}</dd></div><div><dt>Tent</dt><dd>{tent}</dd></div><div><dt>Sells</dt><dd>{sells}</dd></div><div><dt>Received</dt><dd>{received} · {lang}</dd></div></dl><div class="contact"><a class="btn sm" href="tel:{phone}">📞 {phone}</a><a class="btn sm wa" href="{wa}" target="_blank" rel="noreferrer">WhatsApp</a></div><form method="post" action="/admin/tent-requests/{id}" class="edit"><select name="status" aria-label="Status">{options}</select><input name="note" value="{note}" placeholder="Private note (spot #, deposit…)" maxlength="500" aria-label="Note"><button class="btn sm dark">Save</button></form><form method="post" action="/admin/tent-requests/{id}/delete" class="del" data-confirm="Delete the request from {name}?"><button class="link">Delete</button></form></article>"#,
-        search = esc(&search),
-        event = esc(&r.event_slug),
-        status = esc(&r.status),
-        name = esc(&r.name),
-        brand = r
-            .brand
-            .as_deref()
-            .map(|b| format!("<small>{}</small>", esc(b)))
-            .unwrap_or_default(),
-        color = status_color(&r.status),
-        status_label = esc(label(&r.status)),
-        festival = esc(&event_title(&r.event_slug)),
-        tent = esc(tent_label(&r.tent_type)),
-        sells = esc(label(&r.category)),
-        received = esc(&beirut(&r.created_at)),
-        lang = if r.lang == "ar" { "AR" } else { "EN" },
-        phone = esc(&r.phone),
-        wa = esc(&wa_link(&r.phone)),
-        note = esc(r.note.as_deref().unwrap_or("")),
-    );
-}
-
-fn signup_row(p: &mut String, r: &SignupRow) {
-    let id = r.id as i64;
-    let ints = interests_of(&r.interests);
-    let contact = if is_email(&r.contact) {
-        format!(r#"<a href="mailto:{0}">{0}</a>"#, esc(&r.contact))
-    } else {
-        format!(
-            r#"<a href="tel:{0}">{0}</a> · <a href="{1}" target="_blank" rel="noreferrer">WhatsApp</a>"#,
-            esc(&r.contact),
-            esc(&wa_link(&r.contact))
-        )
-    };
-    let initial = r
-        .name
-        .trim()
-        .chars()
-        .next()
-        .map(|c| c.to_uppercase().to_string())
-        .unwrap_or_else(|| "?".into());
-    let tags: String = ints
-        .iter()
-        .map(|i| format!(r#"<span class="tag">{}</span>"#, esc(label(i))))
-        .collect();
-    let _ = write!(
-        p,
-        r#"<li class="person" data-search="{search}" data-interests="{ints}"><div class="avatar" style="background:{color}">{initial}</div><div class="pmain"><b>{name}</b><span>{contact}</span></div><div class="tags">{tags}</div><div class="pmeta">{joined} · {lang}<form method="post" action="/admin/signups/{id}/delete" class="del" data-confirm="Remove {name} from the list?"><button class="link">Remove</button></form></div></li>"#,
-        search = esc(&format!("{} {}", r.name, r.contact).to_lowercase()),
-        ints = esc(&ints.join(" ")),
-        color = PALETTE[(id.unsigned_abs() % 6) as usize],
-        initial = esc(&initial),
-        name = esc(&r.name),
-        joined = esc(&beirut(&r.created_at)),
-        lang = if r.lang == "ar" { "AR" } else { "EN" },
-    );
-}
-
-const FAVICON: &str = r#"<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23ff3c8e'/%3E%3Ctext x='32' y='45' font-size='36' font-family='Arial' font-weight='900' text-anchor='middle' fill='white'%3EA%3C/text%3E%3C/svg%3E">"#;
-
-const CSS: &str = r#":root{--ink:#1e1030;--soft:#5b4b6e;--line:#eadfce;--bg:#fff4e4;--card:#fffaf2;--pink:#ff3c8e;--violet:#7c4dff;--sun:#ffc83d;--mint:#1fd1a1}
-*{box-sizing:border-box}[hidden]{display:none!important}html{-webkit-text-size-adjust:100%}
-body{margin:0;font:15px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
-a{color:var(--violet)}
-.top{position:sticky;top:0;z-index:5;background:rgba(255,244,228,.92);backdrop-filter:blur(8px);border-bottom:2px solid var(--line)}
-.bar{max-width:1180px;margin:auto;padding:12px 16px;display:flex;align-items:center;gap:12px;justify-content:space-between}
-.brand{display:flex;align-items:center;gap:10px;font-weight:900;font-size:22px;letter-spacing:-.02em}
-.brand .logo{background:linear-gradient(100deg,#ff3c8e,#ff7a1a 35%,#ffc83d 55%,#7c4dff);-webkit-background-clip:text;background-clip:text;color:transparent}
-.brand .tagline{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;background:var(--ink);color:#fff;border-radius:999px;padding:3px 9px}
-.tabs{max-width:1180px;margin:auto;padding:0 12px 10px;display:flex;gap:6px;overflow-x:auto}
-.tabs a{flex:none;text-decoration:none;color:var(--soft);font-weight:800;padding:8px 14px;border-radius:999px;border:2px solid transparent}
-.tabs a.on{background:var(--ink);color:#fff}
-.tabs .count{display:inline-block;min-width:20px;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--sun);color:var(--ink);font-size:12px;text-align:center}
-main{max-width:1180px;margin:auto;padding:18px 16px 60px}
-.card{background:var(--card);border:2.5px solid var(--ink);border-radius:20px;box-shadow:4px 4px 0 var(--ink);padding:16px}
-h2{margin:0 0 12px;font-size:18px;letter-spacing:-.01em}
-.kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
-@media(min-width:760px){.kpis{grid-template-columns:repeat(5,1fr)}}
-.kpi{padding:14px}.kpi b{display:block;font-size:34px;line-height:1.05;letter-spacing:-.03em}.kpi span{color:var(--soft);font-weight:600;font-size:13px}
-.kpi.hot{background:var(--sun)}.kpi.hot span{color:var(--ink)}
-.grid{display:grid;gap:14px;margin-top:14px}@media(min-width:900px){.grid.two{grid-template-columns:1.4fr 1fr}}
-.chart{width:100%;height:auto;display:block}.chart text{font-size:10px;fill:var(--soft)}
-.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--soft);margin-top:6px}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
-.fest{list-style:none;margin:0;padding:0;display:grid;gap:10px}
-.fest li{display:grid;gap:6px;padding:10px 0;border-bottom:1px solid var(--line)}.fest li:last-child{border:0}
-.fest li.ended{opacity:.55}.fest small{display:block;color:var(--soft)}
-@media(min-width:620px){.fest li{grid-template-columns:1fr 1fr;align-items:center}}
-.fest-r{display:flex;align-items:center;gap:10px}.stack{flex:1;display:flex;height:12px;border-radius:999px;overflow:hidden;background:#f1e7da}.stack .none{flex:1}
-.fn{font-size:13px;white-space:nowrap;color:var(--soft)}.fn em{color:#b7791f;font-style:normal;font-weight:800}
-.bars{list-style:none;margin:0;padding:0;display:grid;gap:8px}
-.bars li{display:grid;grid-template-columns:110px 1fr 34px;gap:10px;align-items:center;font-size:14px}
-.bt{height:12px;border-radius:999px;background:#f1e7da;overflow:hidden}.bt span{display:block;height:100%;border-radius:999px}
-.bars b{text-align:right}
-.sub{margin-top:16px}.split{display:flex;gap:10px}.split div{flex:1;text-align:center;border:2px solid var(--line);border-radius:14px;padding:8px}.split b{display:block;font-size:22px}
-.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}
-.toolbar input[type=search],.toolbar select{height:42px;border:2.5px solid var(--ink);border-radius:999px;padding:0 14px;font:inherit;background:#fff;min-width:0}
-.toolbar input[type=search]{flex:1 1 220px}
-.chips{display:flex;gap:6px;flex-wrap:wrap}.chip{height:36px;padding:0 12px;border-radius:999px;border:2px solid var(--ink);background:#fff;font:inherit;font-weight:800;font-size:13px;cursor:pointer;color:var(--ink)}.chip.on{background:var(--ink);color:#fff}
-.btn{display:inline-flex;align-items:center;gap:6px;height:42px;padding:0 16px;border-radius:999px;border:2.5px solid var(--ink);background:var(--sun);color:var(--ink);font:inherit;font-weight:800;text-decoration:none;box-shadow:3px 3px 0 var(--ink);cursor:pointer;white-space:nowrap}
-.btn.sm{height:34px;padding:0 12px;font-size:13px;box-shadow:2px 2px 0 var(--ink)}.btn.dark{background:var(--ink);color:#fff}.btn.wa{background:#25d366}
-.reqs{display:grid;gap:14px}@media(min-width:760px){.reqs{grid-template-columns:repeat(2,1fr)}}@media(min-width:1100px){.reqs{grid-template-columns:repeat(3,1fr)}}
-.req{background:var(--card);border:2.5px solid var(--ink);border-radius:20px;box-shadow:4px 4px 0 var(--ink);padding:14px;display:flex;flex-direction:column;gap:10px}
-.req header{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.req h3{margin:0;font-size:17px}.req small{color:var(--soft)}
-.pill{flex:none;border:2px solid var(--ink);border-radius:999px;padding:2px 10px;font-size:12px;font-weight:800}
-.req dl{margin:0;display:grid;grid-template-columns:1fr 1fr;gap:6px 12px}.req dt{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--soft);font-weight:800}.req dd{margin:0;font-weight:600;font-size:14px}
-.contact{display:flex;gap:8px;flex-wrap:wrap}
-.edit{display:grid;grid-template-columns:auto 1fr auto;gap:8px}.edit select,.edit input{height:34px;border:2px solid var(--ink);border-radius:10px;padding:0 8px;font:inherit;font-size:13px;min-width:0;background:#fff}
-.del{margin:0;text-align:right}.link{background:none;border:0;color:#b42318;font:inherit;font-size:13px;font-weight:700;cursor:pointer;padding:0}
-.people{list-style:none;margin:0;padding:0;display:grid;gap:10px}
-.person{display:grid;grid-template-columns:42px 1fr;gap:4px 12px;align-items:center;background:var(--card);border:2.5px solid var(--ink);border-radius:18px;padding:12px;box-shadow:3px 3px 0 var(--ink)}
-.avatar{grid-row:span 2;width:42px;height:42px;border-radius:50%;border:2px solid var(--ink);display:grid;place-items:center;font-weight:900;color:#fff}
-.pmain{display:flex;flex-direction:column;min-width:0}.pmain span{font-size:13.5px;overflow-wrap:anywhere}
-.tags{display:flex;gap:6px;flex-wrap:wrap}.tag{font-size:12px;font-weight:700;border:1.5px solid var(--ink);border-radius:999px;padding:1px 8px;background:#fff}
-.pmeta{grid-column:2;display:flex;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--soft)}
-@media(min-width:760px){.person{grid-template-columns:42px 1.2fr 1fr auto}.avatar{grid-row:auto}.pmeta{grid-column:auto;flex-direction:column;align-items:flex-end;gap:2px}}
-.empty{padding:28px;text-align:center;color:var(--soft);border:2.5px dashed #d8cbb8;border-radius:20px}
-.note{font-size:13px;color:var(--soft);margin-top:10px}"#;
-
-const JS: &str = r#"(function(){
-  var tabs=[].slice.call(document.querySelectorAll('.tabs a')),panels=[].slice.call(document.querySelectorAll('.panel'));
-  function show(){var id=(location.hash||'#overview').slice(1),el=document.getElementById(id);if(!el||!el.classList.contains('panel'))id='overview';
-    panels.forEach(function(p){p.hidden=p.id!==id});tabs.forEach(function(a){a.classList.toggle('on',a.getAttribute('href')==='#'+id)});}
-  addEventListener('hashchange',show);show();
-  document.querySelectorAll('form.del').forEach(function(f){f.addEventListener('submit',function(e){if(!confirm(f.dataset.confirm))e.preventDefault()})});
-  document.querySelectorAll('.edit select').forEach(function(s){s.addEventListener('change',function(){s.form.submit()})});
-  var st='all';
-  function ft(){var q=(document.getElementById('tq').value||'').toLowerCase().trim(),ev=document.getElementById('tev').value,shown=0;
-    document.querySelectorAll('#tlist .req').forEach(function(r){var ok=(!q||r.dataset.search.indexOf(q)>-1)&&(!ev||r.dataset.event===ev)&&(st==='all'||r.dataset.status===st);r.hidden=!ok;if(ok)shown++});
-    var n=document.getElementById('tnone');if(n)n.hidden=shown>0;}
-  ['tq','tev'].forEach(function(id){var el=document.getElementById(id);el&&el.addEventListener('input',ft)});
-  document.querySelectorAll('#tst .chip').forEach(function(c){c.addEventListener('click',function(){st=c.dataset.status;document.querySelectorAll('#tst .chip').forEach(function(x){x.classList.toggle('on',x===c)});ft()})});
-  function fs(){var q=(document.getElementById('sq').value||'').toLowerCase().trim(),it=document.getElementById('sint').value,shown=0;
-    document.querySelectorAll('#slist .person').forEach(function(r){var ok=(!q||r.dataset.search.indexOf(q)>-1)&&(!it||(' '+r.dataset.interests+' ').indexOf(' '+it+' ')>-1);r.hidden=!ok;if(ok)shown++});
-    var n=document.getElementById('snone');if(n)n.hidden=shown>0;}
-  ['sq','sint'].forEach(function(id){var el=document.getElementById(id);el&&el.addEventListener('input',fs)});
-})();"#;

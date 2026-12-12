@@ -1,3 +1,4 @@
-# Local-only secrets for `npm run dev:worker` (copy to .dev.vars)
-ADMIN_PASSWORD=change-me
+# Local-only secrets for `npm run dev:api` (copy to .dev.vars)
+PASSWORD_PEPPER=any-long-random-string
+SUPER_ADMIN_EMAILS=you@example.com
 IP_SALT=any-random-string

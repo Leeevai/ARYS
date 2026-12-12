@@ -1,20 +1,25 @@
-//! ARYS API: Rust (axum) on Cloudflare Workers, backed by a D1 database.
+//! ARYS API: Rust (axum) on Cloudflare Workers, backed by D1 (data) and KV (photos).
 //!
-//! The static website (GitHub Pages) posts its forms here, and the ARYS team
-//! manages everything from the password-protected dashboard at /admin.
+//! The website is served by Cloudflare Pages (arys-lb.pages.dev); its
+//! `/api/*` requests are handed to this Worker through a service binding, so
+//! the site, the API and the login cookie all share one origin.
 
 use axum::{
     Router,
-    http::{StatusCode, header},
-    response::{IntoResponse, Redirect, Response},
-    routing::{any, get, post},
+    extract::DefaultBodyLimit,
+    routing::{any, delete, get, post, put},
 };
 use tower_service::Service;
 use worker::{Context, Env, HttpRequest, event};
 
 mod admin;
-mod api;
+mod auth;
+mod crypto;
 mod data;
+mod email;
+mod error;
+mod input;
+mod public;
 mod util;
 
 #[derive(Clone)]
@@ -24,39 +29,68 @@ pub struct AppState {
 
 fn router(env: Env) -> Router {
     Router::new()
-        .route("/api/health", get(api::health))
-        .route("/api/signups", post(api::signups).options(api::preflight))
+        // public
+        .route("/api/health", get(public::health))
+        .route("/api/events", get(public::events))
+        .route("/api/img/{key}", get(public::image))
+        .route(
+            "/api/signups",
+            post(public::signups).options(public::preflight),
+        )
         .route(
             "/api/tent-requests",
-            post(api::tent_requests).options(api::preflight),
+            post(public::tent_requests).options(public::preflight),
         )
-        .route("/api/{*rest}", any(api::not_found))
-        .route("/admin", get(admin::dashboard))
-        .route("/admin/", get(admin::dashboard))
-        .route("/admin/export/{file}", get(admin::export))
-        .route("/admin/tent-requests/{id}", post(admin::update_tent))
-        .route("/admin/tent-requests/{id}/delete", post(admin::delete_tent))
-        .route("/admin/signups/{id}/delete", post(admin::delete_signup))
-        .route("/", get(home))
+        // accounts
+        .route("/api/auth/config", get(auth::config))
+        .route("/api/auth/login", post(auth::login))
+        .route("/api/auth/register", post(auth::register))
+        .route("/api/auth/logout", post(auth::logout))
+        .route("/api/auth/code", post(auth::request_code))
+        .route("/api/auth/code/verify", post(auth::verify_code))
         .route(
-            "/robots.txt",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/plain")],
-                    "User-agent: *\nDisallow: /\n",
-                )
-            }),
+            "/api/me",
+            get(auth::me).patch(auth::update_me).delete(auth::delete_me),
         )
-        .fallback(|| async { (StatusCode::NOT_FOUND, "Not found") })
+        .route("/api/me/password", post(auth::change_password))
+        // admin
+        .route("/api/admin/overview", get(admin::overview))
+        .route(
+            "/api/admin/events",
+            get(admin::list_events).post(admin::create_event),
+        )
+        .route(
+            "/api/admin/events/{id}",
+            put(admin::update_event).delete(admin::delete_event),
+        )
+        .route(
+            "/api/admin/events/{id}/images",
+            post(admin::upload_image).layer(DefaultBodyLimit::max(3 * 1024 * 1024)),
+        )
+        .route("/api/admin/events/{id}/cover", put(admin::set_cover))
+        .route("/api/admin/images/{id}", delete(admin::delete_image))
+        .route("/api/admin/tent-requests", get(admin::list_tents))
+        .route(
+            "/api/admin/tent-requests/{id}",
+            axum::routing::patch(admin::update_tent).delete(admin::delete_tent),
+        )
+        .route(
+            "/api/admin/users",
+            get(admin::list_users).post(admin::create_user),
+        )
+        .route(
+            "/api/admin/users/{id}",
+            axum::routing::patch(admin::update_user).delete(admin::delete_user),
+        )
+        .route(
+            "/api/admin/users/{id}/password",
+            post(admin::reset_password),
+        )
+        .route("/api/admin/audit", get(admin::audit_log))
+        .route("/api/admin/export/{file}", get(admin::export))
+        .route("/api/{*rest}", any(public::not_found))
+        .fallback(public::not_found)
         .with_state(AppState { env })
-}
-
-/// Visiting the API's root sends people to the website.
-async fn home(axum::extract::State(state): axum::extract::State<AppState>) -> Response {
-    match state.env.var("SITE_URL") {
-        Ok(url) => Redirect::to(&url.to_string()).into_response(),
-        Err(_) => (StatusCode::NOT_FOUND, "Not found").into_response(),
-    }
 }
 
 #[event(fetch)]

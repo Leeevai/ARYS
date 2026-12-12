@@ -1,47 +1,14 @@
-//! Festival data shared with the website, plus the fixed option ids.
+//! Fixed option ids shared with the website (keep in sync with src/data/options.ts)
+//! and their human labels for CSV exports.
 
-use serde::Deserialize;
-use std::sync::OnceLock;
-
-#[derive(Deserialize)]
-pub struct Localized {
-    pub en: String,
-}
-
-#[derive(Deserialize)]
-pub struct Event {
-    pub slug: String,
-    pub title: Localized,
-    pub city: Localized,
-    pub start: String,
-    pub end: String,
-}
-
-/// The same file the website reads (src/data/events.json), compiled in.
-const EVENTS_JSON: &str = include_str!("../../src/data/events.json");
-
-pub fn events() -> &'static [Event] {
-    static EVENTS: OnceLock<Vec<Event>> = OnceLock::new();
-    EVENTS.get_or_init(|| serde_json::from_str(EVENTS_JSON).expect("src/data/events.json is valid"))
-}
-
-pub fn event(slug: &str) -> Option<&'static Event> {
-    events().iter().find(|e| e.slug == slug)
-}
-
-pub fn event_title(slug: &str) -> String {
-    event(slug)
-        .map(|e| e.title.en.clone())
-        .unwrap_or_else(|| slug.to_string())
-}
-
-// Keep in sync with src/data/options.ts (the website sends these ids).
 pub const INTEREST_IDS: [&str; 6] = ["christmas", "ramadan", "kids", "food", "music", "selling"];
 pub const CATEGORY_IDS: [&str; 6] = ["food", "sweets", "crafts", "fashion", "kids", "other"];
 pub const TENT_TYPE_IDS: [&str; 4] = ["mini", "classic", "corner", "food"];
 pub const TENT_STATUSES: [&str; 4] = ["new", "contacted", "confirmed", "declined"];
+pub const SEASONS: [&str; 4] = ["christmas", "ramadan", "spring", "summer"];
+pub const TAG_IDS: [&str; 6] = ["free", "kids", "food", "music", "night", "family"];
+pub const VENDOR_STATES: [&str; 3] = ["open", "soon", "closed"];
 
-/// Human labels for ids in the dashboard and CSV exports.
 pub fn label(id: &str) -> &str {
     match id {
         "christmas" => "Christmas",
@@ -67,13 +34,4 @@ pub fn label(id: &str) -> &str {
 
 pub fn tent_label(id: &str) -> &str {
     if id == "food" { "Food spot" } else { label(id) }
-}
-
-pub fn status_color(status: &str) -> &'static str {
-    match status {
-        "new" => "#ffc83d",
-        "contacted" => "#47b8ff",
-        "confirmed" => "#1fd1a1",
-        _ => "#cfc6d8",
-    }
 }

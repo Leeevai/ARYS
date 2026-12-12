@@ -1,7 +1,8 @@
 {
   // ARYS API on Cloudflare (free plan): a Rust (axum) Worker compiled to
-  // WebAssembly with workers-rs, backed by a D1 (SQLite) database.
-  // The website is static (GitHub Pages) and calls this API.
+  // WebAssembly with workers-rs, backed by D1 (data) and KV (festival photos).
+  // The website runs on Cloudflare Pages (arys-lb.pages.dev) and reaches this
+  // Worker through a service binding at /api/*.
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "arys",
   "main": "build/index.js",
@@ -13,6 +14,7 @@
   "build": {
     "command": "worker-build --release"
   },
+  "kv_namespaces": [{ "binding": "IMAGES", "id": "08efb58760b34eef91f95bdfa28e1251" }],
   "d1_databases": [
     {
       "binding": "DB",
@@ -22,12 +24,14 @@
     }
   ],
   "vars": {
-    // The public website; visiting the API's root redirects here.
-    "SITE_URL": "https://leeevai.github.io/ARYS/",
-    // Websites allowed to call the API (comma separated).
+    // Extra websites allowed to post the public forms (comma separated).
     "ALLOWED_ORIGINS": "https://leeevai.github.io"
+    // EMAIL_FROM: set to e.g. "ARYS <hello@your-domain>" together with the
+    // RESEND_API_KEY secret to switch on email sign-in codes.
   }
   // Secrets (set with `npx wrangler secret put <NAME>` from this folder, never committed):
-  //   ADMIN_PASSWORD  password for /admin (username: admin)
-  //   IP_SALT         random string used to hash visitor IPs for rate limiting
+  //   PASSWORD_PEPPER     random string mixed into every password hash
+  //   SUPER_ADMIN_EMAILS  comma-separated emails that always have every permission
+  //   IP_SALT             random string used to hash visitor IPs for rate limiting
+  //   RESEND_API_KEY      optional, enables email sign-in codes
 }
