@@ -94,7 +94,7 @@ export async function run({ base, superUser, mails }) {
   {
     const h = await anon.get('/api/health')
     is('health 200', h, 200)
-    check('health db ok', h.json?.db === true && h.json?.ok === true)
+    check('health: db up and schema current', h.json?.db === true && h.json?.ok === true && h.json?.schema === h.json?.expected && /^\d{4}_.*\.sql$/.test(h.json?.expected ?? ''), h.text)
     const e = await anon.get('/api/events')
     is('events 200', e, 200)
     check('events have pricing', e.json?.pricing?.currency === 'USD' && e.json?.pricing?.enabled === true, JSON.stringify(e.json?.pricing))

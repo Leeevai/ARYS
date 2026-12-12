@@ -251,14 +251,24 @@ pub async fn image(State(state): State<AppState>, Path(key): Path<String>) -> Ap
 
 /// GET /api/health
 #[worker::send]
+/// Healthy = the database answers and has every migration this code expects.
+/// Anything else is a 503, which the deploy smoke test and the uptime check catch.
 pub async fn health(State(state): State<AppState>) -> ApiResult {
-    let up = state
-        .env
-        .d1("DB")?
-        .prepare("SELECT 1 AS up")
-        .first::<f64>(Some("up"))
-        .await?;
-    Ok(ok_json(json!({ "ok": true, "db": up == Some(1.0) })))
+    let expected = env!("LATEST_MIGRATION");
+    let db = state.env.d1("DB")?;
+    let applied = db
+        .prepare("SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1")
+        .first::<String>(Some("name"))
+        .await
+        .ok()
+        .flatten();
+    let schema_ok = applied.as_deref() == Some(expected);
+    let body = json!({ "ok": schema_ok, "db": applied.is_some(), "schema": applied, "expected": expected });
+    if schema_ok {
+        Ok(ok_json(body))
+    } else {
+        Ok((StatusCode::SERVICE_UNAVAILABLE, axum::Json(body)).into_response())
+    }
 }
 
 pub async fn preflight(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {

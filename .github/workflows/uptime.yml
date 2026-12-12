@@ -35,7 +35,7 @@ jobs:
             home=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$SITE_URL/") || home=000
             [ "$home" = 200 ] || problem="Home page answered $home."
             health=$(curl -s --max-time 20 "$SITE_URL/api/health") || health=""
-            echo "$health" | grep -q '"db":true' || problem="$problem API health check failed: ${health:-no answer}."
+            echo "$health" | grep -q '"ok":true' || problem="$problem API health check failed (database down or a migration missing): ${health:-no answer}."
             events=$(curl -s --max-time 20 "$SITE_URL/api/events" | grep -o '"slug"' | wc -l)
             [ "$events" -gt 0 ] || problem="$problem No festivals returned by /api/events."
             [ -z "$problem" ] && break

@@ -125,6 +125,10 @@ jobs:
       url: https://arys-lb.pages.dev
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    defaults:
+      run:
+        # explicit bash = -eo pipefail, so a failing command piped into tee fails the step
+        shell: bash
     steps:
       - name: Check the Cloudflare token is set
         run: |
@@ -175,11 +179,13 @@ jobs:
       # ---- Smoke test: fail the run (and email) if the live site is broken
       - name: Smoke test
         run: |
+          # the site, the API with an up-to-date database, and real festival data
           for i in 1 2 3 4 5 6; do
             home=$(curl -s -o /dev/null -w '%{http_code}' "$SITE_URL/")
-            health=$(curl -s "$SITE_URL/api/health")
-            echo "home=$home health=$health"
-            if [ "$home" = 200 ] && echo "$health" | grep -q '"db":true'; then exit 0; fi
+            health=$(curl -s -w ' %{http_code}' "$SITE_URL/api/health")
+            events=$(curl -s -o /dev/null -w '%{http_code}' "$SITE_URL/api/events")
+            echo "home=$home events=$events health=$health"
+            if [ "$home" = 200 ] && [ "$events" = 200 ] && echo "$health" | grep -q '"ok":true.* 200$'; then exit 0; fi
             sleep 10
           done
           echo "::error::$SITE_URL is not healthy after deploy"
