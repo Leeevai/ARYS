@@ -30,13 +30,13 @@ Vite · React 19 · TypeScript · Tailwind CSS v4 · Motion · Lenis · vaul · 
 
 ## Backend (Cloudflare, free plan)
 
-The website is static (GitHub Pages). Forms post to a small API on **Cloudflare Workers** with a **D1** (SQLite) database, which fits well within the free plan:
+The website is static (GitHub Pages). Forms post to a small **Rust** API (axum on **Cloudflare Workers** via workers-rs, compiled to WebAssembly) with a **D1** (SQLite) database, which fits well within the free plan:
 
 | | |
 | --- | --- |
-| API | `https://arys.hassanmohseen22.workers.dev/api/...` (code in `worker/index.ts`) |
+| API | `https://arys.hassanmohseen22.workers.dev/api/...` (Rust code in `api/src/`) |
 | Admin | `https://arys.hassanmohseen22.workers.dev/admin`: user `admin`, password stored as the `ADMIN_PASSWORD` secret |
-| Database | D1 `arys-db` (Eastern Europe), tables in `migrations/` |
+| Database | D1 `arys-db` (Eastern Europe), tables in `api/migrations/` |
 
 - `POST /api/tent-requests` saves the vendor tent form and `POST /api/signups` saves "Join the ARYS family".
 - Inputs are validated, a hidden honeypot field catches bots, only the ARYS site may post, and each visitor is limited to 5 submissions per 10 minutes (IPs are stored only as salted hashes).
@@ -46,15 +46,16 @@ The website is static (GitHub Pages). Forms post to a small API on **Cloudflare 
 Change the admin password:
 
 ```bash
-npx wrangler secret put ADMIN_PASSWORD
+cd api && npx wrangler secret put ADMIN_PASSWORD
 ```
 
 ## Develop
 
 ```bash
 npm install
+rustup target add wasm32-unknown-unknown && cargo install worker-build   # once
 npm run db:migrate:local   # once: create local tables
-npm run dev:api            # API on http://localhost:8787 (copy .dev.vars.example to .dev.vars first)
+npm run dev:api            # Rust API on http://localhost:8787 (copy api/.dev.vars.example to api/.dev.vars first)
 npm run dev                # website on http://localhost:5173, talks to the local API
 ```
 
@@ -62,8 +63,8 @@ npm run dev                # website on http://localhost:5173, talks to the loca
 
 ```bash
 npm run deploy       # website → GitHub Pages (gh-pages branch)
-npm run deploy:api   # API → Cloudflare Workers
-npm run db:migrate   # apply new files in migrations/ to the live database
+npm run deploy:api   # Rust API → Cloudflare Workers
+npm run db:migrate   # apply new files in api/migrations/ to the live database
 ```
 
 Wrangler needs a Cloudflare API token (`CLOUDFLARE_API_TOKEN`) with Workers Scripts Edit and D1 Edit permissions.

@@ -9,11 +9,10 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "deploy": "npm run build && gh-pages -d dist -b gh-pages --dotfiles -m 'Deploy ARYS site'",
-    "db:migrate": "wrangler d1 migrations apply arys-db --remote",
-    "db:migrate:local": "wrangler d1 migrations apply arys-db --local",
-    "cf-types": "wrangler types worker/worker-configuration.d.ts",
-    "deploy:api": "wrangler deploy",
-    "dev:api": "wrangler dev --port 8787"
+    "db:migrate": "cd api && wrangler d1 migrations apply arys-db --remote",
+    "db:migrate:local": "cd api && wrangler d1 migrations apply arys-db --local",
+    "deploy:api": "cd api && wrangler deploy",
+    "dev:api": "cd api && wrangler dev --port 8787"
   },
   "dependencies": {
     "@fontsource-variable/baloo-bhaijaan-2": "^5.3.0",

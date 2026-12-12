@@ -1,15 +1,18 @@
 {
-  // ARYS backend on Cloudflare (free plan): a Worker with a small JSON API and an
-  // admin page, backed by a D1 (SQLite) database. The website itself is static
-  // and hosted on GitHub Pages; it calls this API.
-  "$schema": "node_modules/wrangler/config-schema.json",
+  // ARYS API on Cloudflare (free plan): a Rust (axum) Worker compiled to
+  // WebAssembly with workers-rs, backed by a D1 (SQLite) database.
+  // The website is static (GitHub Pages) and calls this API.
+  "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "arys",
-  "main": "worker/index.ts",
+  "main": "build/index.js",
   "compatibility_date": "2026-11-01",
   "account_id": "1d79bc66b16f57c16c28621ec317cafc",
   "workers_dev": true,
   "preview_urls": false,
   "observability": { "enabled": true },
+  "build": {
+    "command": "worker-build --release"
+  },
   "d1_databases": [
     {
       "binding": "DB",
@@ -19,12 +22,12 @@
     }
   ],
   "vars": {
-    // The public website; visiting the Worker's root redirects here.
+    // The public website; visiting the API's root redirects here.
     "SITE_URL": "https://leeevai.github.io/ARYS/",
     // Websites allowed to call the API (comma separated).
     "ALLOWED_ORIGINS": "https://leeevai.github.io"
   }
-  // Secrets (set with `npx wrangler secret put <NAME>`, never committed):
+  // Secrets (set with `npx wrangler secret put <NAME>` from this folder, never committed):
   //   ADMIN_PASSWORD  password for /admin (username: admin)
   //   IP_SALT         random string used to hash visitor IPs for rate limiting
 }
