@@ -69,6 +69,8 @@ The sign-in window then offers email codes automatically: new accounts confirm t
 - **Merge to `main`**: the same checks, then deploy: database migrations → API Worker → website → a smoke test of the live site. A failed run emails whoever pushed.
 - Needs the repository secret `CLOUDFLARE_API_TOKEN` (Cloudflare token with Workers Scripts Edit, D1 Edit and Cloudflare Pages Edit).
 
+**Uptime alert** (`.github/workflows/uptime.yml`): once a day it checks the live site, the API and the database. If anything fails it opens a GitHub issue titled *ARYS site is down* (GitHub emails the repo owner) and closes it once everything works again. Run it any time from the Actions tab → Uptime → Run workflow.
+
 Manual deploy, if ever needed: `npm run db:migrate`, `npm run deploy:api`, `npm run deploy`.
 
 **Server access:** there's no server to SSH into (Cloudflare runs the code). Instead: live logs with `cd api && npx wrangler tail`, request logs in the Cloudflare dashboard (Workers & Pages → arys → Logs), and the database console (D1 → arys-db → Console), or `npx wrangler d1 execute arys-db --remote --command "SELECT ..."`.

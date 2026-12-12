@@ -1,0 +1,63 @@
+# Uptime alert: once a day (06:17 UTC, about 8-9am in Beirut), check the live site,
+# the API and the database.
+# If something is broken, open a GitHub issue (GitHub emails the repo owner);
+# when it works again, close that issue. Free: ~1 Actions minute per run.
+
+name: Uptime
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+concurrency:
+  group: uptime
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SITE_URL: https://arys-lb.pages.dev
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: 'ARYS site is down'
+    steps:
+      - name: Check the site, API and database
+        id: check
+        run: |
+          problem=""
+          for attempt in 1 2 3; do
+            problem=""
+            home=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$SITE_URL/") || home=000
+            [ "$home" = 200 ] || problem="Home page answered $home."
+            health=$(curl -s --max-time 20 "$SITE_URL/api/health") || health=""
+            echo "$health" | grep -q '"db":true' || problem="$problem API health check failed: ${health:-no answer}."
+            events=$(curl -s --max-time 20 "$SITE_URL/api/events" | grep -o '"slug"' | wc -l)
+            [ "$events" -gt 0 ] || problem="$problem No festivals returned by /api/events."
+            [ -z "$problem" ] && break
+            sleep 30
+          done
+          echo "home=$home health=$health events=$events"
+          echo "problem=$problem" >> "$GITHUB_OUTPUT"
+
+      - name: Open an issue (emails the owner)
+        if: steps.check.outputs.problem != ''
+        run: |
+          open=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number')
+          body="Checked at $(date -u '+%Y-%m-%d %H:%M UTC'): ${{ steps.check.outputs.problem }}
+
+          Live site: $SITE_URL
+          Where to look: Cloudflare dashboard → Workers & Pages → arys → Logs, or \`cd api && npx wrangler tail\`."
+          if [ -n "$open" ]; then gh issue comment "$open" --body "$body"; else gh issue create --title "$TITLE" --body "$body"; fi
+          exit 1
+
+      - name: Close the issue when the site is back
+        if: steps.check.outputs.problem == ''
+        run: |
+          for n in $(gh issue list --state open --search "\"$TITLE\" in:title" --json number --jq '.[].number'); do
+            gh issue close "$n" --comment "Back up: all checks passed at $(date -u '+%Y-%m-%d %H:%M UTC')."
+          done
