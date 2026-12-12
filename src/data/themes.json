@@ -1,0 +1,17 @@
+{
+  "arts": ["tree", "lantern", "flower", "sun", "snowflake", "gift", "star", "crescent", "butterfly", "ice-cream", "tent", "balloon", "ferris-wheel", "music", "cotton-candy", "mask"],
+  "patterns": ["dots", "grid", "stripes", "none"],
+  "presets": [
+    { "id": "christmas", "name": { "en": "Christmas red", "ar": "أحمر الميلاد" }, "from": "#e8344e", "to": "#ff6b5a", "accent": "#ffc83d", "angle": 135, "pattern": "dots", "art": "tree" },
+    { "id": "ramadan", "name": { "en": "Ramadan night", "ar": "ليل رمضان" }, "from": "#211a5c", "to": "#4a2d8f", "accent": "#f7b733", "angle": 160, "pattern": "dots", "art": "lantern" },
+    { "id": "spring", "name": { "en": "Spring bloom", "ar": "زهر الربيع" }, "from": "#ff8fc2", "to": "#ffb38a", "accent": "#a8e94f", "angle": 135, "pattern": "dots", "art": "flower" },
+    { "id": "summer", "name": { "en": "Summer sun", "ar": "شمس الصيف" }, "from": "#ffb21a", "to": "#ff7a1a", "accent": "#22a7ff", "angle": 135, "pattern": "dots", "art": "sun" },
+    { "id": "cedar", "name": { "en": "Cedar green", "ar": "أخضر الأرز" }, "from": "#127a55", "to": "#1fb98a", "accent": "#ffc83d", "angle": 140, "pattern": "grid", "art": "tent" },
+    { "id": "sunset", "name": { "en": "Sunset", "ar": "غروب" }, "from": "#ff3c8e", "to": "#ff8a3d", "accent": "#fff06a", "angle": 120, "pattern": "stripes", "art": "ferris-wheel" },
+    { "id": "sea", "name": { "en": "Sea breeze", "ar": "نسمة بحر" }, "from": "#22a7ff", "to": "#7c4dff", "accent": "#fff06a", "angle": 150, "pattern": "dots", "art": "balloon" },
+    { "id": "candy", "name": { "en": "Candy", "ar": "سكاكر" }, "from": "#7c4dff", "to": "#ff8fc2", "accent": "#a8e94f", "angle": 135, "pattern": "dots", "art": "cotton-candy" },
+    { "id": "stage", "name": { "en": "Night stage", "ar": "مسرح الليل" }, "from": "#1e1030", "to": "#3d2a75", "accent": "#ff3c8e", "angle": 160, "pattern": "grid", "art": "music" },
+    { "id": "lemonade", "name": { "en": "Lemonade", "ar": "ليموناضة" }, "from": "#fff06a", "to": "#a8e94f", "accent": "#ff3c8e", "angle": 135, "pattern": "stripes", "art": "ice-cream" }
+  ],
+  "amenities": ["parking", "accessible", "restrooms", "prayer", "kids-area", "seating", "indoor", "outdoor", "pets", "cards"]
+}

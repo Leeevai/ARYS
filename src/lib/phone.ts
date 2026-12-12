@@ -10,7 +10,7 @@ type Country = { iso: string; dial: string; flag: string; rules: [string, number
 const LIST = COUNTRIES as Country[]
 const LB = LIST[0]
 
-const IGNORED = /[\s\-().\/‎‏‪-‮⁦-⁩]/g
+const IGNORED = /[\s\-()./‎‏‪-‮⁦-⁩]/g
 
 function asciiDigits(s: string) {
   return s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))

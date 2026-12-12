@@ -95,8 +95,9 @@ export function googleCalendarUrl(opts: { title: string; start: string; end: str
 
 export const mapsUrl = (query: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`
 
-export function whatsappUrl(text: string) {
-  const num = SITE.whatsapp.replace(/\D/g, '')
+/** WhatsApp chat link; `to` overrides the main ARYS number (e.g. a festival's own). */
+export function whatsappUrl(text: string, to?: string | null) {
+  const num = (to || SITE.whatsapp).replace(/\D/g, '')
   return num ? `https://wa.me/${num}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`
 }
 
@@ -141,4 +142,23 @@ export function scrollToId(id: string) {
   const offset = -72
   if (lenisRef) lenisRef.scrollTo(el, { offset, duration: 1.2 })
   else window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY + offset, behavior: 'smooth' })
+}
+
+/** Minor units (cents) → "$150". Same form in both languages (as prices are usually
+ *  written in Lebanon), isolated left-to-right so it reads correctly inside Arabic text. */
+export function formatMoney(minor: number, currency: string, lang: Lang = 'en') {
+  const value = minor / 100
+  let out: string
+  try {
+    out = new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency,
+      currencyDisplay: 'narrowSymbol',
+      minimumFractionDigits: Number.isInteger(value) ? 0 : 2,
+      maximumFractionDigits: 2,
+    }).format(value)
+  } catch {
+    out = `${value.toFixed(Number.isInteger(value) ? 0 : 2)} ${currency}`
+  }
+  return lang === 'ar' ? `\u2066${out}\u2069` : out
 }

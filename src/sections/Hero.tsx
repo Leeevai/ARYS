@@ -9,7 +9,8 @@ import { burstFromElement, useNow } from '../lib/hooks'
 import { cn, dayAndMonth, scrollToId } from '../lib/utils'
 import { eventStatus } from '../data/events'
 import { useEvents } from '../lib/events-store'
-import { SEASON_THEME } from '../data/seasons'
+import { themeOf } from '../data/themes'
+import { ThemeBand } from '../components/FestivalArt'
 import * as S from '../art/Stickers'
 
 const WORD_COLORS = ['#e8344e', '#7c4dff', '#ff3c8e', '#ff7a1a', '#1fd1a1']
@@ -162,7 +163,7 @@ function NextEventCard() {
   const { openEvent } = useAppState()
   const next = useEvents().upcoming[0]
   if (!next) return null
-  const theme = SEASON_THEME[next.season]
+  const theme = themeOf(next)
   const { day, month } = dayAndMonth(next.start, lang)
   const live = eventStatus(next) === 'live'
   const Arrow = dir === 'rtl' ? ArrowLeft : ArrowRight
@@ -174,10 +175,10 @@ function NextEventCard() {
       transition={{ delay: 0.9, duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
       className="group card-pop relative flex w-full max-w-md items-stretch gap-3 overflow-hidden bg-paper p-2.5 text-start transition-transform hover:-translate-y-1 active:translate-y-0.5"
     >
-      <div className="flex w-[4.4rem] shrink-0 flex-col items-center justify-center rounded-[1.2rem] border-[2.5px] border-ink" style={{ background: theme.bg, color: theme.fg }}>
-        <span className="font-display text-[1.9rem] leading-none font-extrabold">{day}</span>
-        <span className="text-xs font-bold uppercase">{month}</span>
-      </div>
+      <ThemeBand theme={theme} className="flex w-[4.4rem] shrink-0 flex-col items-center justify-center rounded-[1.2rem] border-[2.5px] border-ink">
+        <span className="relative font-display text-[1.9rem] leading-none font-extrabold">{day}</span>
+        <span className="relative text-xs font-bold uppercase">{month}</span>
+      </ThemeBand>
       <div className="flex min-w-0 flex-1 flex-col justify-center gap-1.5 py-0.5">
         <div className="flex items-center gap-2">
           <span className="text-[11px] font-extrabold tracking-wider text-pink uppercase rtl:tracking-normal">{t.hero.nextUp}</span>
@@ -190,7 +191,7 @@ function NextEventCard() {
         {!live && <Countdown target={next.start} />}
       </div>
       <span className="grid w-10 shrink-0 place-items-center self-center">
-        <span className="grid size-9 place-items-center rounded-full border-[2.5px] border-ink bg-sun transition-transform group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5">
+        <span className="grid size-9 place-items-center rounded-full border-[2.5px] border-ink transition-transform group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5" style={{ background: theme.accent }}>
           <Arrow className="size-4" strokeWidth={2.6} />
         </span>
       </span>

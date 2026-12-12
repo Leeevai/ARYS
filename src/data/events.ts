@@ -7,6 +7,7 @@
  * (+02:00 in winter, +03:00 in summer).
  */
 import eventsData from './events.json'
+import type { AmenityId, FestivalTheme } from './themes'
 export type Season = 'christmas' | 'ramadan' | 'spring' | 'summer'
 export type L = { en: string; ar: string }
 export type LList = { en: string[]; ar: string[] }
@@ -30,6 +31,55 @@ export interface FestivalEvent {
   published?: boolean
   cover?: EventImage | null
   images?: EventImage[]
+  theme?: FestivalTheme | null
+  entry?: L
+  amenities?: AmenityId[]
+  program?: ProgramItem[]
+  vendorInfo?: L
+  link?: string
+  contactPhone?: string
+  requestsOpen?: boolean
+  requestsCloseAt?: string | null
+  showPrices?: boolean
+  days?: number
+  tents?: TentOffer[]
+  services?: ServiceOffer[]
+}
+
+export interface ProgramItem {
+  when: L
+  title: L
+}
+
+/** A tent type as this festival offers it (price in minor units, null = on request). */
+export interface TentOffer {
+  key: string
+  name: L
+  description: L
+  width: number | null
+  depth: number | null
+  color: string
+  price: number | null
+  unit: 'event' | 'day'
+  capacity: number | null
+  left: number | null
+  soldOut: boolean
+}
+
+export interface ServiceOffer {
+  key: string
+  name: L
+  description: L
+  price: number | null
+  unit: 'event' | 'day'
+  maxQty: number
+  /** tent type keys it's available for; empty = all */
+  tentTypes: string[]
+}
+
+export interface Pricing {
+  enabled: boolean
+  currency: string
 }
 
 export interface EventImage {

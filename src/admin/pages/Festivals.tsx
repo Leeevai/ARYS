@@ -1,13 +1,22 @@
 import { useMemo, useState } from 'react'
 import { CalendarRange, ImageIcon, Plus, Search } from 'lucide-react'
 import type { FestivalEvent } from '../../data/events'
-import { SEASON_THEME } from '../../data/seasons'
+import { themeOf } from '../../data/themes'
+import { ArtIcon, ThemeBand } from '../../components/FestivalArt'
 import { Link } from '../../lib/router'
 import { cn } from '../../lib/utils'
 import { useApi } from '../useApi'
 import { Badge, Empty, Input, PageHeader, Skeleton, lbl } from '../ui'
 
-export type AdminEvent = FestivalEvent & { id: number; published: boolean; updatedAt: string }
+export type AdminEvent = FestivalEvent & {
+  id: number
+  published: boolean
+  updatedAt: string
+  /** the festival's own "show prices" switch (showPrices also needs pricing on site-wide) */
+  pricesOn: boolean
+  offers: Array<{ tentTypeId: number; capacity: number | null; price: number | null; taken: number }>
+  serviceOffers: Array<{ serviceId: number; price: number | null }>
+}
 
 const FILTERS = ['all', 'upcoming', 'past', 'drafts'] as const
 
@@ -70,16 +79,18 @@ export default function Festivals() {
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {list.map((e) => {
-            const theme = SEASON_THEME[e.season]
+            const theme = themeOf(e)
             const ended = new Date(e.end).getTime() < Date.now()
+            const booked = e.offers.reduce((n, o) => n + o.taken, 0)
+            const capacity = e.offers.every((o) => o.capacity !== null) ? e.offers.reduce((n, o) => n + (o.capacity ?? 0), 0) : null
             return (
               <Link
                 key={e.id}
                 to={`/admin/festivals/${e.id}`}
                 className="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-[0_1px_2px_rgba(16,24,40,.04)] transition hover:-translate-y-0.5 hover:border-zinc-300 hover:shadow-md"
               >
-                <div className="relative h-36 overflow-hidden" style={{ background: `linear-gradient(135deg, ${theme.bg}, ${theme.accent})` }}>
-                  {e.cover && <img src={e.cover.url} alt="" loading="lazy" className="size-full object-cover transition duration-500 group-hover:scale-105" />}
+                <ThemeBand theme={theme} scene={!e.cover} sceneClass="w-32 -bottom-4 ltr:-right-2 rtl:-left-2 sm:w-36" className="h-36">
+                  {e.cover && <img src={e.cover.url} alt="" loading="lazy" className="absolute inset-0 size-full object-cover transition duration-500 group-hover:scale-105" />}
                   <div className="absolute top-2.5 left-2.5 flex gap-1.5">
                     <Badge tone={e.published ? 'green' : 'zinc'} className="bg-white/95">
                       {e.published ? 'Published' : 'Draft'}
@@ -89,18 +100,26 @@ export default function Festivals() {
                   <span className="absolute right-2.5 bottom-2.5 flex items-center gap-1 rounded-md bg-black/55 px-1.5 py-0.5 text-[11px] font-medium text-white">
                     <ImageIcon className="size-3" /> {e.images?.length ?? 0}
                   </span>
-                </div>
+                </ThemeBand>
                 <div className="space-y-1.5 p-4">
                   <div className="flex items-center gap-2">
-                    <span className="size-2 rounded-full" style={{ background: theme.bg }} />
+                    <ArtIcon art={theme.art} className="size-5" />
                     <span className="text-xs font-medium text-zinc-500 uppercase">{lbl(e.season)}</span>
+                    <span className="ms-auto flex gap-0.5" aria-hidden>
+                      <span className="size-3 rounded-full ring-1 ring-black/10" style={{ background: theme.from }} />
+                      <span className="size-3 rounded-full ring-1 ring-black/10" style={{ background: theme.to }} />
+                      <span className="size-3 rounded-full ring-1 ring-black/10" style={{ background: theme.accent }} />
+                    </span>
                   </div>
                   <h3 className="leading-snug font-semibold text-zinc-900">{e.title.en}</h3>
                   <p className="text-sm text-zinc-500">
                     {dateRange(e.start, e.end)} · {e.city.en}
                   </p>
-                  <div className="pt-1">
-                    <Badge tone={e.vendors === 'open' ? 'green' : e.vendors === 'soon' ? 'amber' : 'zinc'}>{lbl(e.vendors)}</Badge>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <Badge tone={e.requestsOpen ? 'green' : e.vendors === 'soon' ? 'amber' : 'zinc'}>{e.requestsOpen ? 'Taking requests' : e.vendors === 'open' ? 'Requests closed' : lbl(e.vendors)}</Badge>
+                    <span className="text-xs text-zinc-500">
+                      {booked} tent{booked === 1 ? '' : 's'} requested{capacity !== null ? ` of ${capacity}` : ''}
+                    </span>
                   </div>
                 </div>
               </Link>

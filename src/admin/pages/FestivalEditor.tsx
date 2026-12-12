@@ -4,8 +4,16 @@ import { ArrowLeft, ExternalLink, ImagePlus, Loader2, Star, Trash2 } from 'lucid
 import { api, ApiError } from '../../lib/api'
 import { Link, navigate } from '../../lib/router'
 import { cn } from '../../lib/utils'
+import { checkPhone, formatPhone } from '../../lib/phone'
+import { AMENITIES, presetFor, themeOf, type FestivalTheme } from '../../data/themes'
+import type { L, ProgramItem } from '../../data/events'
+import { AMENITY_ICONS, AMENITY_LABELS_EN } from '../../components/amenityIcons'
 import { useApi } from '../useApi'
 import { Badge, Button, Card, Field, Input, PageHeader, Select, Skeleton, Switch, Textarea, beirutTime, lbl, useConfirm } from '../ui'
+import type { CatalogData } from '../catalog'
+import { ThemeDesigner } from '../components/ThemeDesigner'
+import { OffersEditor, type ServiceOfferState, type TentOfferState } from '../components/OffersEditor'
+import { ProgramEditor } from '../components/ProgramEditor'
 import type { AdminEvent } from './Festivals'
 
 const TZ = 'Asia/Beirut'
@@ -28,6 +36,15 @@ interface Form {
   start: string
   end: string
   published: boolean
+  theme: FestivalTheme
+  entry: L
+  amenities: string[]
+  program: ProgramItem[]
+  vendorInfo: L
+  link: string
+  contactPhone: string
+  showPrices: boolean
+  requestsCloseAt: string
 }
 
 const empty: Form = {
@@ -45,6 +62,15 @@ const empty: Form = {
   start: '',
   end: '',
   published: false,
+  theme: presetFor('christmas'),
+  entry: { en: '', ar: '' },
+  amenities: [],
+  program: [],
+  vendorInfo: { en: '', ar: '' },
+  link: '',
+  contactPhone: '',
+  showPrices: true,
+  requestsCloseAt: '',
 }
 
 /* ----- Beirut date-time helpers (the inputs are always Beirut local time) ----- */
@@ -87,7 +113,30 @@ function fromEvent(e: AdminEvent): Form {
     start: isoToLocal(e.start),
     end: isoToLocal(e.end),
     published: e.published,
+    theme: themeOf(e),
+    entry: e.entry ?? { en: '', ar: '' },
+    amenities: e.amenities ?? [],
+    program: e.program ?? [],
+    vendorInfo: e.vendorInfo ?? { en: '', ar: '' },
+    link: e.link ?? '',
+    contactPhone: e.contactPhone ? formatPhone(e.contactPhone) : '',
+    showPrices: e.pricesOn ?? true,
+    requestsCloseAt: e.requestsCloseAt ? isoToLocal(e.requestsCloseAt) : '',
   }
+}
+
+function offersFrom(e: AdminEvent | null, catalog: CatalogData): { tents: TentOfferState; services: ServiceOfferState } {
+  const tents: TentOfferState = {}
+  const services: ServiceOfferState = {}
+  for (const t of catalog.tentTypes) {
+    const o = e?.offers.find((x) => x.tentTypeId === t.id)
+    tents[t.id] = e ? { on: !!o, capacity: o?.capacity != null ? String(o.capacity) : '', price: o?.price ?? null } : { on: t.active, capacity: '', price: null }
+  }
+  for (const s of catalog.services) {
+    const o = e?.serviceOffers.find((x) => x.serviceId === s.id)
+    services[s.id] = e ? { on: !!o, price: o?.price ?? null } : { on: s.active, price: null }
+  }
+  return { tents, services }
 }
 
 const lines = (s: string) =>
@@ -127,9 +176,9 @@ function LocPair({ label, value, onChange, multiline, required, placeholder }: {
   )
 }
 
-function Section({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
+function Section({ title, sub, children, id }: { title: string; sub?: string; children: ReactNode; id?: string }) {
   return (
-    <Card>
+    <Card className="scroll-mt-20" {...(id ? { id } : {})}>
       <div className="mb-4">
         <h2 className="text-[15px] font-semibold">{title}</h2>
         {sub && <p className="text-sm text-zinc-500">{sub}</p>}
@@ -142,8 +191,11 @@ function Section({ title, sub, children }: { title: string; sub?: string; childr
 export default function FestivalEditor({ id }: { id: number | null }) {
   const isNew = id === null
   const { data } = useApi<{ events: AdminEvent[] }>(isNew ? null : '/api/admin/events')
+  const { data: catalog } = useApi<CatalogData>('/api/admin/catalog')
   const [event, setEvent] = useState<AdminEvent | null>(null)
   const [form, setForm] = useState<Form>(empty)
+  const [tents, setTents] = useState<TentOfferState>({})
+  const [services, setServices] = useState<ServiceOfferState>({})
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState<{ done: number; total: number } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -157,12 +209,25 @@ export default function FestivalEditor({ id }: { id: number | null }) {
     }
   }, [data, id])
 
+  // offers need both the festival (when editing) and the catalog
+  useEffect(() => {
+    if (!catalog || (!isNew && !event)) return
+    const o = offersFrom(isNew ? null : event, catalog)
+    setTents(o.tents)
+    setServices(o.services)
+  }, [catalog, event, isNew])
+
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }))
 
   const save = async (e: FormEvent) => {
     e.preventDefault()
     if (!form.start || !form.end) {
       toast.error('Please set a start and an end date')
+      return
+    }
+    const phone = checkPhone(form.contactPhone)
+    if (!phone.ok && !phone.empty) {
+      toast.error('The festival WhatsApp number doesn’t look right')
       return
     }
     setSaving(true)
@@ -180,6 +245,25 @@ export default function FestivalEditor({ id }: { id: number | null }) {
       start: localToIso(form.start),
       end: localToIso(form.end),
       published: form.published,
+      theme: form.theme,
+      entry: form.entry,
+      amenities: form.amenities,
+      program: form.program,
+      vendorInfo: form.vendorInfo,
+      link: form.link.trim() || null,
+      contactPhone: phone.ok ? phone.e164 : null,
+      showPrices: form.showPrices,
+      requestsCloseAt: form.requestsCloseAt ? localToIso(form.requestsCloseAt) : null,
+      ...(catalog
+        ? {
+            offers: Object.entries(tents)
+              .filter(([, v]) => v.on)
+              .map(([k, v]) => ({ tentTypeId: Number(k), capacity: v.capacity === '' ? null : Number(v.capacity), price: v.price })),
+            serviceOffers: Object.entries(services)
+              .filter(([, v]) => v.on)
+              .map(([k, v]) => ({ serviceId: Number(k), price: v.price })),
+          }
+        : {}),
     }
     try {
       if (isNew) {
@@ -276,16 +360,24 @@ export default function FestivalEditor({ id }: { id: number | null }) {
         }
       />
 
-      <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="space-y-4">
           <Section title="Basics">
-            <Field label="Season" group>
+            <Field label="Season" hint="used for the website’s filters" group>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {SEASONS.map((s) => (
                   <button
                     type="button"
                     key={s}
-                    onClick={() => set('season', s)}
+                    aria-pressed={form.season === s}
+                    onClick={() =>
+                      setForm((f) => ({
+                        ...f,
+                        season: s,
+                        // still on the old season's look? follow the new season
+                        theme: f.theme.preset === f.season ? presetFor(s) : f.theme,
+                      }))
+                    }
                     className={cn('h-9 rounded-lg border text-sm font-medium', form.season === s ? 'border-violet-600 bg-violet-50 text-violet-700 ring-2 ring-violet-500/15' : 'border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50')}
                   >
                     {lbl(s)}
@@ -306,12 +398,61 @@ export default function FestivalEditor({ id }: { id: number | null }) {
             <LocPair label="Opening hours" value={form.hours} onChange={(v) => set('hours', v)} placeholder={{ en: 'Daily 4pm – 11pm', ar: 'يوميًا 4 – 11 مساءً' }} />
           </Section>
 
+          <Section title="Look & feel" sub="Colours, gradient, pattern and artwork. The website’s ticket, details panel and calendar all use them." id="theme">
+            <ThemeDesigner
+              value={form.theme}
+              onChange={(theme) => set('theme', theme)}
+              preview={{
+                title: form.title.en,
+                tagline: form.tagline.en,
+                place: [form.venue.en, form.city.en].filter(Boolean).join(', '),
+                hours: form.hours.en,
+                start: form.start ? localToIso(form.start) : new Date().toISOString(),
+                end: form.end ? localToIso(form.end) : new Date(Date.now() + 3 * 86_400_000).toISOString(),
+              }}
+            />
+          </Section>
+
           <Section title="Place">
             <LocPair label="Venue" value={form.venue} onChange={(v) => set('venue', v)} />
             <LocPair label="City" value={form.city} onChange={(v) => set('city', v)} />
             <Field label="Google Maps search" hint="what the Directions button searches for">
               <Input value={form.mapsQuery} onChange={(e) => set('mapsQuery', e.target.value)} placeholder="Beirut Souks, Beirut, Lebanon" />
             </Field>
+          </Section>
+
+          <Section title="Details" sub="Everything is optional. Empty parts are hidden on the website.">
+            <LocPair label="Entry" value={form.entry} onChange={(v) => set('entry', v)} placeholder={{ en: 'Free entry', ar: 'الدخول مجاني' }} />
+            <Field label="Good to know" hint="shown with icons" group>
+              <div className="flex flex-wrap gap-2">
+                {AMENITIES.map((a) => {
+                  const on = form.amenities.includes(a)
+                  const Icon = AMENITY_ICONS[a]
+                  return (
+                    <button
+                      type="button"
+                      key={a}
+                      aria-pressed={on}
+                      onClick={() => set('amenities', on ? form.amenities.filter((x) => x !== a) : [...form.amenities, a])}
+                      className={cn('inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-medium', on ? 'border-violet-600 bg-violet-600 text-white' : 'border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50')}
+                    >
+                      {Icon && <Icon className="size-3.5" />} {AMENITY_LABELS_EN[a]}
+                    </button>
+                  )
+                })}
+              </div>
+            </Field>
+            <Field label="Program" hint="up to 40 moments" group>
+              <ProgramEditor value={form.program} onChange={(v) => set('program', v)} />
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="More info link" hint="tickets, Instagram post…">
+                <Input type="url" inputMode="url" value={form.link} onChange={(e) => set('link', e.target.value)} placeholder="https://…" />
+              </Field>
+              <Field label="Festival WhatsApp" hint="empty = the main ARYS number">
+                <Input type="tel" inputMode="tel" dir="ltr" value={form.contactPhone} onChange={(e) => set('contactPhone', e.target.value)} placeholder="76 512 763" />
+              </Field>
+            </div>
           </Section>
 
           <Section title="What to expect" sub="One highlight per line (up to 12).">
@@ -323,6 +464,22 @@ export default function FestivalEditor({ id }: { id: number | null }) {
                 <Textarea dir="rtl" rows={6} value={form.highlightsAr} onChange={(e) => set('highlightsAr', e.target.value)} />
               </Field>
             </div>
+          </Section>
+
+          <Section title="Tents & extras at this festival" sub="Tick what vendors can book here. Leave “How many tents” empty for no limit. Prices here replace the usual price for this festival only." id="tents">
+            {catalog ? (
+              <OffersEditor
+                catalog={catalog}
+                tents={tents}
+                services={services}
+                taken={Object.fromEntries((event?.offers ?? []).map((o) => [o.tentTypeId, o.taken]))}
+                onTents={setTents}
+                onServices={setServices}
+                pricingOff={!catalog.settings.pricingEnabled || !form.showPrices}
+              />
+            ) : (
+              <Skeleton className="h-40" />
+            )}
           </Section>
 
           {!isNew && (
@@ -394,6 +551,21 @@ export default function FestivalEditor({ id }: { id: number | null }) {
                 <option value="soon">Soon: opening later</option>
                 <option value="closed">Closed: all tents taken</option>
               </Select>
+            </Field>
+            <Field label="Requests close" hint="optional, Beirut time">
+              <Input type="datetime-local" value={form.requestsCloseAt} onChange={(e) => set('requestsCloseAt', e.target.value)} />
+            </Field>
+            <Switch
+              checked={form.showPrices}
+              onChange={(v) => set('showPrices', v)}
+              label="Show prices"
+              description={catalog && !catalog.settings.pricingEnabled ? 'Prices are switched off for the whole site (Tents & pricing)' : 'Prices and estimates for this festival'}
+            />
+            <Field label="Notes for vendors · English" hint="setup times, rules…">
+              <Textarea rows={4} value={form.vendorInfo.en} onChange={(e) => set('vendorInfo', { ...form.vendorInfo, en: e.target.value })} placeholder="Setup on Friday from 9 am. Bring your own table cloth." />
+            </Field>
+            <Field label="Notes for vendors · Arabic">
+              <Textarea dir="rtl" rows={4} value={form.vendorInfo.ar} onChange={(e) => set('vendorInfo', { ...form.vendorInfo, ar: e.target.value })} />
             </Field>
           </Section>
           <Section title="Tags">

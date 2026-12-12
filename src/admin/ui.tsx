@@ -2,7 +2,7 @@
  * Admin UI kit: calm, dense, Cloudflare-dashboard-like surfaces with ARYS accents.
  * Accessible primitives come from React Aria (Switch, Modal/Dialog).
  */
-import { createContext, useCallback, useContext, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
 import { Dialog, Heading, Modal, ModalOverlay, Switch as AriaSwitch } from 'react-aria-components'
 import { Loader2 } from 'lucide-react'
 import { cn } from '../lib/utils'
@@ -244,3 +244,55 @@ export const LABELS: Record<string, string> = {
 }
 // eslint-disable-next-line react-refresh/only-export-components
 export const lbl = (k: string) => LABELS[k] ?? k
+
+/* ---------- money ---------- */
+
+/** Amount in the currency's minor unit (cents). Empty = `null` ("on request"). */
+export function MoneyInput({
+  value,
+  onChange,
+  currency,
+  placeholder = 'On request',
+  id,
+  ariaLabel,
+}: {
+  value: number | null
+  onChange: (v: number | null) => void
+  currency: string
+  placeholder?: string
+  id?: string
+  ariaLabel?: string
+}) {
+  const show = (v: number | null) => (v === null ? '' : String(v / 100))
+  const [text, setText] = useState(show(value))
+  useEffect(() => setText(show(value)), [value])
+  return (
+    <div className="relative">
+      <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-xs font-medium text-zinc-400">{currency}</span>
+      <input
+        id={id}
+        aria-label={ariaLabel}
+        inputMode="decimal"
+        className={cn(controlCls, 'pl-12 tabular-nums')}
+        placeholder={placeholder}
+        value={text}
+        onChange={(e) => {
+          const t = e.target.value.replace(',', '.')
+          if (!/^\d*\.?\d{0,2}$/.test(t)) return
+          setText(t)
+          onChange(t === '' || t === '.' ? null : Math.round(parseFloat(t) * 100))
+        }}
+      />
+    </div>
+  )
+}
+
+export function money(minor: number | null | undefined, currency: string) {
+  if (minor === null || minor === undefined) return 'On request'
+  const v = minor / 100
+  try {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency, minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 }).format(v)
+  } catch {
+    return `${v} ${currency}`
+  }
+}

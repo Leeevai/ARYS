@@ -257,6 +257,22 @@ export function Tent(p: P) {
   )
 }
 
+export function Tree(p: P) {
+  const c = p.c ?? '#127a55'
+  return (
+    <svg {...base(p)}>
+      <path d="M50 12 L74 42 H64 L80 62 H68 L84 82 H16 L32 62 H20 L36 42 H26 Z" fill={c} />
+      <path d="M36 58 Q 50 64, 66 54 M30 74 Q 50 80, 72 70" stroke="#ffc83d" strokeWidth={4} />
+      <path d="M36 58 Q 50 64, 66 54 M30 74 Q 50 80, 72 70" strokeWidth={1.5} />
+      <rect x="44" y="82" width="12" height="10" fill="#8a4b2a" />
+      <path d="M50 2 L53 9 L60 10 L55 15 L56 22 L50 18 L44 22 L45 15 L40 10 L47 9 Z" fill="#ffc83d" strokeWidth={2.5} />
+      <circle cx="42" cy="48" r="3.5" fill="#ff3c8e" strokeWidth={2} />
+      <circle cx="60" cy="66" r="3.5" fill="#47b8ff" strokeWidth={2} />
+      <circle cx="40" cy="70" r="3.5" fill="#fff" strokeWidth={2} />
+    </svg>
+  )
+}
+
 export function Butterfly(p: P) {
   const c = p.c ?? '#7c4dff'
   const c2 = p.c2 ?? '#ff8fc2'
@@ -513,6 +529,7 @@ export function SceneSummer() {
 }
 
 export const STICKERS = {
+  Tree,
   Balloon,
   Star,
   Sparkle,

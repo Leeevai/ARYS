@@ -165,6 +165,47 @@ pub fn text(body: &Value, field: &str, max: usize, required: bool) -> ApiResult<
     }
 }
 
+/// Multi-line text (line breaks kept), length checked.
+pub fn text_block(
+    body: &Value,
+    field: &str,
+    max: usize,
+    required: bool,
+) -> ApiResult<Option<String>> {
+    match body.get(field) {
+        None | Some(Value::Null) if !required => Ok(None),
+        Some(Value::String(s)) => {
+            let s = crate::util::clean_block(s);
+            if s.is_empty() {
+                return if required {
+                    Err(bad(format!("{field} is required")))
+                } else {
+                    Ok(None)
+                };
+            }
+            if s.chars().count() > max {
+                return Err(bad(format!("{field} is too long")));
+            }
+            Ok(Some(s))
+        }
+        None | Some(Value::Null) => Err(bad(format!("{field} is required"))),
+        _ => Err(bad(format!("{field} must be text"))),
+    }
+}
+
+/// Optional whole number in a range (`null` or missing = None).
+pub fn int_opt(body: &Value, field: &str, min: i64, max: i64) -> ApiResult<Option<i64>> {
+    match body.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => match v.as_f64() {
+            Some(n) if n.fract() == 0.0 && n >= min as f64 && n <= max as f64 => Ok(Some(n as i64)),
+            _ => Err(bad(format!(
+                "{field} must be a whole number from {min} to {max}"
+            ))),
+        },
+    }
+}
+
 pub fn required(body: &Value, field: &str, max: usize) -> ApiResult<String> {
     Ok(text(body, field, max, true)?.unwrap_or_default())
 }

@@ -14,6 +14,7 @@ use worker::{Context, Env, HttpRequest, event};
 
 mod admin;
 mod auth;
+mod catalog;
 mod crypto;
 mod data;
 mod email;
@@ -85,6 +86,18 @@ fn router(env: Env) -> Router {
         .route(
             "/api/admin/users/{id}/password",
             post(admin::reset_password),
+        )
+        .route("/api/admin/catalog", get(catalog::get_catalog))
+        .route("/api/admin/settings", put(catalog::update_settings))
+        .route("/api/admin/tent-types", post(catalog::create_tent_type))
+        .route(
+            "/api/admin/tent-types/{id}",
+            put(catalog::update_tent_type).delete(catalog::delete_tent_type),
+        )
+        .route("/api/admin/services", post(catalog::create_service))
+        .route(
+            "/api/admin/services/{id}",
+            put(catalog::update_service).delete(catalog::delete_service),
         )
         .route("/api/admin/audit", get(admin::audit_log))
         .route("/api/admin/export/{file}", get(admin::export))

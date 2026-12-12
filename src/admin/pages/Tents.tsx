@@ -5,7 +5,8 @@ import { api, ApiError } from '../../lib/api'
 import { cn } from '../../lib/utils'
 import { formatPhone } from '../../lib/phone'
 import { useApi } from '../useApi'
-import { Badge, Button, Empty, Input, PageHeader, Select, Skeleton, lbl, relative, useConfirm } from '../ui'
+import { Badge, Button, Empty, Input, PageHeader, Select, Skeleton, lbl, money, relative, useConfirm } from '../ui'
+import { MessageSquareText, Sparkles } from 'lucide-react'
 
 interface Req {
   id: number
@@ -16,9 +17,13 @@ interface Req {
   eventSlug: string
   eventTitle: string
   tentType: string
+  tentName: string
   lang: string
   status: string
   note: string | null
+  services: Array<{ key: string; name: { en: string; ar: string }; qty: number; price: number | null; unit: string }>
+  vendorNote: string | null
+  quote: { total: number; partial: boolean; currency: string | null; days: number | null } | null
   createdAt: string
 }
 
@@ -65,11 +70,33 @@ function Row({ r, onChange, onDelete }: { r: Req; onChange: (r: Req) => void; on
           </a>
         </div>
       </div>
-      <div className="min-w-0 text-sm">
+      <div className="min-w-0 space-y-1 text-sm">
         <div className="truncate font-medium text-zinc-800">{r.eventTitle}</div>
         <div className="text-zinc-500">
-          {r.tentType === 'food' ? 'Food spot' : lbl(r.tentType)} · {r.lang.toUpperCase()} · {relative(r.createdAt)}
+          {r.tentName} · {r.lang.toUpperCase()} · {relative(r.createdAt)}
         </div>
+        {r.services.length > 0 && (
+          <div className="flex flex-wrap gap-1">
+            {r.services.map((s) => (
+              <span key={s.key} className="inline-flex items-center gap-1 rounded-md bg-violet-50 px-1.5 py-0.5 text-xs font-medium text-violet-700">
+                <Sparkles className="size-3" /> {s.name.en}
+                {s.qty > 1 ? ` ×${s.qty}` : ''}
+              </span>
+            ))}
+          </div>
+        )}
+        {r.quote && (
+          <div className="text-xs text-zinc-600">
+            Estimate <span className="font-semibold text-zinc-900 tabular-nums">{money(r.quote.total, r.quote.currency ?? 'USD')}</span>
+            {r.quote.partial ? ' + items on request' : ''}
+            {r.quote.days ? ` · ${r.quote.days} day${r.quote.days === 1 ? '' : 's'}` : ''}
+          </div>
+        )}
+        {r.vendorNote && (
+          <p className="flex gap-1.5 rounded-md bg-amber-50 px-2 py-1.5 text-xs whitespace-pre-line text-amber-900">
+            <MessageSquareText className="mt-0.5 size-3.5 shrink-0" /> {r.vendorNote}
+          </p>
+        )}
       </div>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <Select value={r.status} onChange={(e) => update(e.target.value, note)} disabled={saving} className="sm:w-36" aria-label="Status">
@@ -117,7 +144,7 @@ export default function Tents() {
   const list = (data?.requests ?? []).filter((r) => {
     if (festival && r.eventSlug !== festival) return false
     if (status !== 'all' && r.status !== status) return false
-    const hay = `${r.name} ${r.brand ?? ''} ${r.phone} ${r.note ?? ''}`.toLowerCase()
+    const hay = `${r.name} ${r.brand ?? ''} ${r.phone} ${r.note ?? ''} ${r.vendorNote ?? ''} ${r.tentName}`.toLowerCase()
     return !q || hay.includes(q.toLowerCase())
   })
 

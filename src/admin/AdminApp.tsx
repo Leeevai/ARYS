@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { lazy, Suspense, useEffect, useState, type ComponentType, type FormEvent } from 'react'
-import { Activity, CalendarRange, ExternalLink, LayoutDashboard, Loader2, LogOut, Menu, ShieldCheck, Store, Users, X } from 'lucide-react'
+import { Activity, CalendarRange, ExternalLink, LayoutDashboard, Loader2, LogOut, Menu, ShieldCheck, Store, Tags, Users, X } from 'lucide-react'
 import { useAuth, type User } from '../lib/auth'
 import { ApiError } from '../lib/api'
 import { Link, navigate, usePath } from '../lib/router'
@@ -11,6 +11,7 @@ const Overview = lazy(() => import('./pages/Overview'))
 const Festivals = lazy(() => import('./pages/Festivals'))
 const FestivalEditor = lazy(() => import('./pages/FestivalEditor'))
 const Tents = lazy(() => import('./pages/Tents'))
+const Pricing = lazy(() => import('./pages/Pricing'))
 const Members = lazy(() => import('./pages/Members'))
 const Admins = lazy(() => import('./pages/Admins'))
 const ActivityLog = lazy(() => import('./pages/ActivityLog'))
@@ -20,6 +21,7 @@ type NavItem = { to: string; label: string; icon: ComponentType<{ className?: st
 const NAV: NavItem[] = [
   { to: '/admin', label: 'Overview', icon: LayoutDashboard, allowed: () => true },
   { to: '/admin/festivals', label: 'Festivals', icon: CalendarRange, allowed: (u) => u.perms.events },
+  { to: '/admin/pricing', label: 'Tents & pricing', icon: Tags, allowed: (u) => u.perms.events },
   { to: '/admin/tents', label: 'Tent requests', icon: Store, allowed: (u) => u.perms.tents },
   { to: '/admin/members', label: 'Members', icon: Users, allowed: (u) => u.perms.members },
   { to: '/admin/admins', label: 'Admins & access', icon: ShieldCheck, allowed: (u) => u.perms.admins },
@@ -169,6 +171,8 @@ function Page({ user, path }: { user: User; path: string }) {
     case 'festivals':
       if (!user.perms.events) return <Forbidden />
       return arg ? <FestivalEditor id={arg === 'new' ? null : Number(arg)} key={arg} /> : <Festivals />
+    case 'pricing':
+      return user.perms.events ? <Pricing /> : <Forbidden />
     case 'tents':
       return user.perms.tents ? <Tents /> : <Forbidden />
     case 'members':

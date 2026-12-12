@@ -1,6 +1,6 @@
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react'
 import { lazy, Suspense, useState } from 'react'
-import { ArrowRight, ArrowLeft, MapPin, Clock, List, CalendarDays } from 'lucide-react'
+import { List, CalendarDays } from 'lucide-react'
 import { SegmentedControl, SegmentedControlItem } from '../components/boardui/segmented-control'
 import { useI18n } from '../lib/i18n'
 import { useAppState } from '../lib/app-state'
@@ -8,11 +8,12 @@ import { SectionHeading } from '../components/ui'
 import { StatusBadge } from '../components/StatusBadge'
 import type { FestivalEvent, Season } from '../data/events'
 import { useEvents } from '../lib/events-store'
-import { SEASON_ORDER, SEASON_THEME } from '../data/seasons'
-import { cn, dayAndMonth } from '../lib/utils'
-import { Snowflake, Lantern, Flower, Sun, Sparkle } from '../art/Stickers'
-
-const ICONS = { christmas: Snowflake, ramadan: Lantern, spring: Flower, summer: Sun }
+import { SEASON_ORDER } from '../data/seasons'
+import { themeOf } from '../data/themes'
+import { cn, formatMoney } from '../lib/utils'
+import { Sparkle } from '../art/Stickers'
+import { FestivalTicket } from '../components/FestivalTicket'
+import { fromPrice, vendorState } from '../lib/festival'
 
 // The calendar (React Aria + date maths) only downloads when someone opens it.
 const EventsCalendar = lazy(() => import('./EventsCalendar'))
@@ -22,15 +23,11 @@ function CalendarFallback() {
 }
 
 function Ticket({ ev, index }: { ev: FestivalEvent; index: number }) {
-  const { t, p, lang, dir } = useI18n()
+  const { t, p, lang } = useI18n()
   const { openEvent } = useAppState()
-  const theme = SEASON_THEME[ev.season]
-  const s = dayAndMonth(ev.start, lang)
-  const e = dayAndMonth(ev.end, lang)
-  const multi = s.day !== e.day || s.month !== e.month
-  const Icon = ICONS[ev.season]
-  const Arrow = dir === 'rtl' ? ArrowLeft : ArrowRight
-
+  const { pricing } = useEvents()
+  const state = vendorState(ev)
+  const from = fromPrice(ev)
   return (
     <motion.li
       layout
@@ -40,62 +37,37 @@ function Ticket({ ev, index }: { ev: FestivalEvent; index: number }) {
       exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.2 } }}
       transition={{ type: 'spring', stiffness: 260, damping: 26, delay: index * 0.04 }}
     >
-      <button
+      <FestivalTicket
+        theme={themeOf(ev)}
+        title={p(ev.title)}
+        place={[p(ev.venue), p(ev.city)].filter(Boolean).join(', ')}
+        hours={p(ev.hours)}
+        start={ev.start}
+        end={ev.end}
+        lang={lang}
         onClick={() => openEvent(ev.slug)}
-        className="group card-pop relative flex w-full items-stretch overflow-hidden bg-paper text-start transition-transform duration-300 ease-[var(--ease-bounce)] hover:-translate-y-1.5 hover:-rotate-[0.6deg] active:translate-y-0.5"
-      >
-        {/* stub */}
-        <div className="relative flex w-[5.6rem] shrink-0 flex-col items-center justify-center gap-0.5 px-2 py-4 sm:w-28" style={{ background: theme.bg, color: theme.fg }}>
-          <Icon className="mb-1 size-7 transition-transform duration-500 group-hover:rotate-[20deg]" c={ev.season === 'christmas' ? '#fff' : undefined} />
-          <span className="font-display text-[2.1rem] leading-none font-extrabold">{s.day}</span>
-          <span className="text-[13px] font-bold uppercase">{s.month}</span>
-          {multi && (
-            <span className="mt-1 rounded-full bg-black/20 px-2 py-0.5 text-[11px] font-bold whitespace-nowrap" dir="auto">
-              → {e.day} {e.month}
-            </span>
-          )}
-        </div>
-        {/* perforation */}
-        <div className="relative w-0 border-s-[2.5px] border-dashed border-ink/70">
-          <span className="absolute -top-3 left-1/2 size-5 -translate-x-1/2 rounded-full border-[2.5px] border-ink bg-cream" />
-          <span className="absolute -bottom-3 left-1/2 size-5 -translate-x-1/2 rounded-full border-[2.5px] border-ink bg-cream" />
-        </div>
-        {/* body */}
-        <div className="flex min-w-0 flex-1 flex-col gap-2 p-4">
-          <div className="flex flex-wrap items-center gap-1.5">
+        badges={
+          <>
             <StatusBadge event={ev} />
-            <span
-              className={cn(
-                'rounded-full px-2 py-0.5 text-[11px] font-bold',
-                ev.vendors === 'open' ? 'bg-mint/30 text-pine' : 'bg-ink/10 text-ink-soft',
-              )}
-            >
-              {t.events.vendors[ev.vendors]}
-            </span>
-          </div>
-          <h3 className="font-display text-[1.3rem] leading-[1.08] font-extrabold tracking-tight rtl:leading-snug rtl:tracking-normal">{p(ev.title)}</h3>
-          <div className="flex flex-col gap-1 text-[13.5px] text-ink-soft">
-            <span className="flex items-center gap-1.5 truncate">
-              <MapPin className="size-3.5 shrink-0" /> {p(ev.venue)}, {p(ev.city)}
-            </span>
-            <span className="flex items-center gap-1.5 truncate">
-              <Clock className="size-3.5 shrink-0" /> {p(ev.hours)}
-            </span>
-          </div>
-          <div className="mt-auto flex items-end justify-between gap-2 pt-1">
-            <div className="flex flex-wrap gap-1.5">
-              {ev.tags.slice(0, 3).map((tag) => (
-                <span key={tag} className="rounded-full border-2 border-ink/80 px-2 py-0.5 text-[11.5px] font-semibold">
-                  {t.events.tags[tag]}
-                </span>
-              ))}
-            </div>
-            <span className="grid size-9 shrink-0 place-items-center rounded-full border-[2.5px] border-ink bg-sun transition-transform group-hover:scale-110">
-              <Arrow className="size-4" strokeWidth={2.6} />
-            </span>
-          </div>
-        </div>
-      </button>
+            <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-bold', state === 'open' ? 'bg-mint/30 text-pine' : 'bg-ink/10 text-ink-soft')}>{t.events.vendors[state]}</span>
+          </>
+        }
+        chips={
+          <>
+            {from && from.price !== null && (
+              <span className="rounded-full bg-ink px-2 py-0.5 text-[11.5px] font-bold text-paper" dir="auto">
+                {t.money.from(formatMoney(from.price, pricing.currency, lang))}
+                {from.unit === 'day' ? ` ${t.money.perDay}` : ''}
+              </span>
+            )}
+            {ev.tags.slice(0, from ? 2 : 3).map((tag) => (
+              <span key={tag} className="rounded-full border-2 border-ink/80 px-2 py-0.5 text-[11.5px] font-semibold">
+                {t.events.tags[tag]}
+              </span>
+            ))}
+          </>
+        }
+      />
     </motion.li>
   )
 }

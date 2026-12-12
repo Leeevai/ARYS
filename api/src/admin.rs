@@ -34,10 +34,15 @@ use worker::wasm_bindgen::JsValue;
 
 use crate::AppState;
 use crate::auth::{Perm, User, UserRow, audit, new_password_hash, require_admin, super_emails};
+use crate::catalog::{
+    amenity_ids, default_offers, load_catalog, parse_offers, parse_theme, save_offers,
+};
 use crate::crypto::random_bytes;
 use crate::data::{SEASONS, TAG_IDS, TENT_STATUSES, VENDOR_STATES, label, tent_label};
 use crate::error::{ApiError, ApiResult, bad, ok_json};
-use crate::input::{boolean, one_of, read_json, require_same_origin, required, text, text_list};
+use crate::input::{
+    boolean, one_of, read_json, require_same_origin, required, text, text_block, text_list,
+};
 use crate::public::{EventRow, load_events};
 use crate::util::{
     PHONE_ERROR, b, beirut_short, csv_cell, is_email, is_slug, json_strings, normalize_phone,
@@ -153,6 +158,57 @@ struct EventInput {
     start_at: String,
     end_at: String,
     published: bool,
+    theme: String,
+    entry: (String, String),
+    amenities: Vec<String>,
+    program: String,
+    vendor_info: (String, String),
+    link: String,
+    contact_phone: String,
+    show_prices: bool,
+    requests_close_at: Option<String>,
+}
+
+fn localized_block(body: &Value, field: &str, lang: &str, max: usize) -> ApiResult<String> {
+    let v = body.get(field).cloned().unwrap_or(Value::Null);
+    let label = format!("{field} ({lang})");
+    let inner = json!({ label.as_str(): v.get(lang).cloned().unwrap_or(Value::Null) });
+    Ok(text_block(&inner, &label, max, false)?.unwrap_or_default())
+}
+
+/// `program: [{ when: {en, ar}, title: {en, ar} }]` (up to 40 items)
+fn parse_program(body: &Value) -> ApiResult<String> {
+    let items = match body.get("program") {
+        None | Some(Value::Null) => return Ok("[]".into()),
+        Some(Value::Array(items)) if items.len() <= 40 => items,
+        _ => return Err(bad("program must be a list of up to 40 items")),
+    };
+    let mut out = vec![];
+    for it in items {
+        let when = (
+            localized(it, "when", "en", 60, false)?,
+            localized(it, "when", "ar", 60, false)?,
+        );
+        let title = (
+            localized(it, "title", "en", 140, false)?,
+            localized(it, "title", "ar", 140, false)?,
+        );
+        if title.0.is_empty() && title.1.is_empty() {
+            continue;
+        }
+        out.push(json!({ "when": { "en": when.0, "ar": when.1 }, "title": { "en": title.0, "ar": title.1 } }));
+    }
+    Ok(Value::Array(out).to_string())
+}
+
+fn parse_link(body: &Value) -> ApiResult<String> {
+    match text(body, "link", 300, false)? {
+        None => Ok(String::new()),
+        Some(l) if l.starts_with("https://") && !l.contains(' ') && l.len() > 12 => Ok(l),
+        Some(_) => Err(bad(
+            "link must be a full web address starting with https://",
+        )),
+    }
 }
 
 fn localized(body: &Value, field: &str, lang: &str, max: usize, req: bool) -> ApiResult<String> {
@@ -202,7 +258,31 @@ fn parse_event(body: &Value) -> ApiResult<EventInput> {
     if parse_ms(&end_at) < parse_ms(&start_at) {
         return Err(bad("The end must be after the start"));
     }
+    let requests_close_at = match body.get("requestsCloseAt") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if s.is_empty() => None,
+        Some(_) => Some(iso_time(body, "requestsCloseAt")?),
+    };
+    let contact_phone = match text(body, "contactPhone", 40, false)? {
+        Some(p) => normalize_phone(&p).ok_or_else(|| bad(PHONE_ERROR))?,
+        None => String::new(),
+    };
     Ok(EventInput {
+        theme: parse_theme(body, &season)?,
+        entry: (
+            localized(body, "entry", "en", 120, false)?,
+            localized(body, "entry", "ar", 120, false)?,
+        ),
+        amenities: crate::input::id_list(body, "amenities", &amenity_ids()),
+        program: parse_program(body)?,
+        vendor_info: (
+            localized_block(body, "vendorInfo", "en", 1500)?,
+            localized_block(body, "vendorInfo", "ar", 1500)?,
+        ),
+        link: parse_link(body)?,
+        contact_phone,
+        show_prices: boolean(body, "showPrices").unwrap_or(true),
+        requests_close_at,
         slug,
         season,
         loc,
@@ -231,6 +311,20 @@ fn event_args(e: &EventInput) -> Vec<JsValue> {
         e.start_at.as_str().into(),
         e.end_at.as_str().into(),
         b(e.published).into(),
+        e.theme.as_str().into(),
+        e.entry.0.as_str().into(),
+        e.entry.1.as_str().into(),
+        j(&e.amenities),
+        e.program.as_str().into(),
+        e.vendor_info.0.as_str().into(),
+        e.vendor_info.1.as_str().into(),
+        e.link.as_str().into(),
+        e.contact_phone.as_str().into(),
+        b(e.show_prices).into(),
+        e.requests_close_at
+            .as_deref()
+            .map(JsValue::from)
+            .unwrap_or(JsValue::NULL),
     ]);
     args
 }
@@ -269,7 +363,11 @@ pub async fn create_event(
 ) -> ApiResult {
     require_same_origin(&uri, &headers)?;
     let user = require_admin(&state, &headers, Some(Perm::Events)).await?;
-    let input = parse_event(&read_json(&headers, &body)?)?;
+    let body = read_json(&headers, &body)?;
+    let input = parse_event(&body)?;
+    let catalog = load_catalog(&state).await?;
+    let (tents, services) = parse_offers(&body, &catalog)?;
+    let (default_tents, default_services) = default_offers(&catalog);
     let year = input.start_at.get(..4).unwrap_or("");
     let base = input.slug.clone().unwrap_or_else(|| {
         let s = slugify(&input.loc[0].1);
@@ -300,7 +398,7 @@ pub async fn create_event(
     args.extend(event_args(&input));
     args.push(num(user.id));
     db(&state)?
-        .prepare("INSERT INTO events (slug, season, title_en, title_ar, tagline_en, tagline_ar, hours_en, hours_ar, venue_en, venue_ar, city_en, city_ar, maps_query, highlights_en, highlights_ar, tags, vendors, start_at, end_at, published, created_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)")
+        .prepare("INSERT INTO events (slug, season, title_en, title_ar, tagline_en, tagline_ar, hours_en, hours_ar, venue_en, venue_ar, city_en, city_ar, maps_query, highlights_en, highlights_ar, tags, vendors, start_at, end_at, published, theme, entry_en, entry_ar, amenities, program, vendor_info_en, vendor_info_ar, link_url, contact_phone, show_prices, requests_close_at, created_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)")
         .bind(&args)?
         .run()
         .await?;
@@ -310,6 +408,13 @@ pub async fn create_event(
         &[slug.as_str().into()],
     )
     .await? as i64;
+    save_offers(
+        &state,
+        id,
+        Some(tents.unwrap_or(default_tents)),
+        Some(services.unwrap_or(default_services)),
+    )
+    .await?;
     audit(
         &state,
         &user,
@@ -336,14 +441,18 @@ pub async fn update_event(
     require_same_origin(&uri, &headers)?;
     let user = require_admin(&state, &headers, Some(Perm::Events)).await?;
     let existing = event_by_id(&state, id).await?;
-    let input = parse_event(&read_json(&headers, &body)?)?;
+    let body = read_json(&headers, &body)?;
+    let input = parse_event(&body)?;
+    let catalog = load_catalog(&state).await?;
+    let (tents, services) = parse_offers(&body, &catalog)?;
     let mut args = event_args(&input);
     args.push(num(id));
     db(&state)?
-        .prepare("UPDATE events SET season = ?1, title_en = ?2, title_ar = ?3, tagline_en = ?4, tagline_ar = ?5, hours_en = ?6, hours_ar = ?7, venue_en = ?8, venue_ar = ?9, city_en = ?10, city_ar = ?11, maps_query = ?12, highlights_en = ?13, highlights_ar = ?14, tags = ?15, vendors = ?16, start_at = ?17, end_at = ?18, published = ?19, updated_at = datetime('now') WHERE id = ?20")
+        .prepare("UPDATE events SET season = ?1, title_en = ?2, title_ar = ?3, tagline_en = ?4, tagline_ar = ?5, hours_en = ?6, hours_ar = ?7, venue_en = ?8, venue_ar = ?9, city_en = ?10, city_ar = ?11, maps_query = ?12, highlights_en = ?13, highlights_ar = ?14, tags = ?15, vendors = ?16, start_at = ?17, end_at = ?18, published = ?19, theme = ?20, entry_en = ?21, entry_ar = ?22, amenities = ?23, program = ?24, vendor_info_en = ?25, vendor_info_ar = ?26, link_url = ?27, contact_phone = ?28, show_prices = ?29, requests_close_at = ?30, updated_at = datetime('now') WHERE id = ?31")
         .bind(&args)?
         .run()
         .await?;
+    save_offers(&state, id, tents, services).await?;
     audit(
         &state,
         &user,
@@ -618,18 +727,36 @@ struct TentRow {
     note: Option<String>,
     created_at: String,
     updated_at: String,
+    #[serde(default)]
+    tent_name: Option<String>,
+    #[serde(default)]
+    services: String,
+    #[serde(default)]
+    vendor_note: Option<String>,
+    #[serde(default)]
+    quote_total: Option<f64>,
+    #[serde(default)]
+    quote_partial: f64,
+    #[serde(default)]
+    currency: Option<String>,
+    #[serde(default)]
+    days: Option<f64>,
 }
 
 fn tent_json(t: &TentRow) -> Value {
     json!({
         "id": t.id as i64, "name": t.name, "phone": t.phone, "brand": t.brand, "category": t.category,
         "eventSlug": t.event_slug, "eventTitle": t.event_title.clone().unwrap_or_else(|| t.event_slug.clone()),
-        "tentType": t.tent_type, "lang": t.lang, "status": t.status, "note": t.note,
+        "tentType": t.tent_type, "tentName": t.tent_name.clone().unwrap_or_else(|| tent_label(&t.tent_type).to_string()),
+        "lang": t.lang, "status": t.status, "note": t.note,
+        "services": serde_json::from_str::<Value>(&t.services).unwrap_or(json!([])),
+        "vendorNote": t.vendor_note,
+        "quote": t.quote_total.map(|q| json!({ "total": q as i64, "partial": t.quote_partial != 0.0, "currency": t.currency, "days": t.days.map(|d| d as i64) })),
         "createdAt": t.created_at, "updatedAt": t.updated_at,
     })
 }
 
-const TENT_SELECT: &str = "SELECT t.*, e.title_en AS event_title FROM tent_requests t LEFT JOIN events e ON e.slug = t.event_slug";
+const TENT_SELECT: &str = "SELECT t.*, e.title_en AS event_title, tt.name_en AS tent_name FROM tent_requests t LEFT JOIN events e ON e.slug = t.event_slug LEFT JOIN tent_types tt ON tt.id = t.tent_type_id";
 
 #[worker::send]
 pub async fn list_tents(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
@@ -1092,6 +1219,10 @@ pub async fn export(
                     "sells",
                     "festival",
                     "tent",
+                    "services",
+                    "vendor_request",
+                    "quote",
+                    "currency",
                     "language",
                     "note",
                 ]
@@ -1108,7 +1239,36 @@ pub async fn export(
                     r.brand.unwrap_or_default(),
                     label(&r.category).to_string(),
                     r.event_title.unwrap_or(r.event_slug),
-                    tent_label(&r.tent_type).to_string(),
+                    r.tent_name
+                        .clone()
+                        .unwrap_or_else(|| tent_label(&r.tent_type).to_string()),
+                    serde_json::from_str::<Vec<Value>>(&r.services)
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|s| {
+                            let name = s["name"]["en"].as_str().unwrap_or("");
+                            match s["qty"].as_i64() {
+                                Some(q) if q > 1 => format!("{name} ×{q}"),
+                                _ => name.to_string(),
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    r.vendor_note.unwrap_or_default(),
+                    r.quote_total
+                        .map(|q| {
+                            format!(
+                                "{:.2}{}",
+                                q / 100.0,
+                                if r.quote_partial != 0.0 {
+                                    " + on request"
+                                } else {
+                                    ""
+                                }
+                            )
+                        })
+                        .unwrap_or_default(),
+                    r.currency.unwrap_or_default(),
                     r.lang,
                     r.note.unwrap_or_default(),
                 ]

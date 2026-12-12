@@ -5,7 +5,8 @@ import { parseAbsolute, startOfMonth, endOfMonth, today, toCalendarDate, type Ca
 import { DateCalendar, type CalendarMark } from '../components/boardui/date-calendar'
 import { useI18n } from '../lib/i18n'
 import { useAppState } from '../lib/app-state'
-import { SEASON_THEME } from '../data/seasons'
+import { gradient, mix, textOn, themeOf } from '../data/themes'
+import { ArtIcon } from '../components/FestivalArt'
 import type { FestivalEvent } from '../data/events'
 import { cn, formatDateRange, localeFor } from '../lib/utils'
 
@@ -55,8 +56,8 @@ export default function EventsCalendar({ events }: { events: FestivalEvent[] }) 
   const getMark = (d: CalendarDate): CalendarMark | null => {
     const s = spans.find((x) => covers(x, d))
     if (!s) return null
-    const th = SEASON_THEME[s.ev.season]
-    return { color: th.bg, fg: th.fg, soft: th.soft, isStart: d.compare(s.start) === 0, isEnd: d.compare(s.end) === 0 }
+    const th = themeOf(s.ev)
+    return { color: th.from, fg: textOn(th), soft: mix(th.from, '#ffffff', 0.72), isStart: d.compare(s.start) === 0, isEnd: d.compare(s.end) === 0 }
   }
 
   return (
@@ -121,14 +122,16 @@ export default function EventsCalendar({ events }: { events: FestivalEvent[] }) 
               </li>
             )}
             {inMonth.map(({ ev }) => {
-              const th = SEASON_THEME[ev.season]
+              const th = themeOf(ev)
               return (
                 <li key={ev.slug}>
                   <button
                     onClick={() => openEvent(ev.slug)}
                     className="group pop-border shadow-pop-sm flex w-full items-center gap-3 rounded-[1.25rem] bg-paper p-2.5 text-start transition-transform hover:-translate-y-0.5"
                   >
-                    <span className="h-12 w-2.5 shrink-0 rounded-full border-2 border-ink" style={{ background: th.bg }} />
+                    <span className="grid size-12 shrink-0 place-items-center rounded-2xl border-2 border-ink" style={{ background: gradient(th) }}>
+                      <ArtIcon art={th.art} className="size-8" />
+                    </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-display text-[1.05rem] leading-tight font-extrabold">{p(ev.title)}</span>
                       <span className="mt-0.5 block truncate text-[13px] text-ink-soft">{formatDateRange(ev.start, ev.end, lang)}</span>

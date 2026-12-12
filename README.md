@@ -12,7 +12,9 @@ Mobile-first website for **ARYS**, a non-profit that runs seasonal festivals acr
 - **Festivals from the database**: filterable "ticket" cards, a month calendar (BoardUI), and a details drawer with photos, countdown, directions, add to calendar, share and WhatsApp. Each festival deep-links via `#event=<slug>`.
 - **Accounts**: anyone can create an account (email + 6-digit email code, or a password). Members get a simple *My account* page; admins also get the dashboard.
 - **Forms**: tent requests and "Join the ARYS family" save to the database, with phone numbers validated (Lebanese numbers the local way, other countries with their code). If the API can't be reached, the forms fall back to WhatsApp.
-- **Admin dashboard** (`/admin`, English): overview charts, festivals editor (both languages, dates in Beirut time, photos, publish switch), tent requests (status, notes, call/WhatsApp, CSV), members (CSV, make admin), admins and their permissions, and an activity log.
+- **Fully configurable festivals**: each festival has its own look (colour gradient, pattern and artwork, from presets or custom colours; no emojis), entry info, amenities ("good to know"), a program, notes for vendors, a "more info" link and its own WhatsApp number. The website's tickets, details panel and calendar and the admin cards all draw the festival the same way.
+- **Tents, extras and pricing**: tent types (size, colour, price once or per day) and extra services (electricity, water, tables… with quantities and which tents they fit) are managed under *Tents & pricing*. Each festival picks what it offers, **how many tents of each** (sold-out types can't be booked, the last spot can't be double-booked) and can override prices. Prices can be switched off site-wide or per festival. Vendors see prices, spots left and a live estimate; the API stores the quote with the request. Requests close automatically after an optional deadline or when the festival ends.
+- **Admin dashboard** (`/admin`, English): overview charts, festivals editor (theme designer with live preview, details, program, tents & extras, photos, publish switch), tents & pricing, tent requests (services asked for, vendor notes, estimate, status, call/WhatsApp, CSV), members (CSV, make admin), admins and their permissions, and an activity log.
 
 ## How it runs (all free)
 
@@ -53,7 +55,9 @@ The sign-in window then offers email codes automatically: new accounts confirm t
 
 | What | Where |
 | --- | --- |
-| Festivals, photos, dates | the admin dashboard → Festivals |
+| Festivals, photos, dates, themes, program | the admin dashboard → Festivals |
+| Tent types, extra services, prices, currency | the admin dashboard → Tents & pricing |
+| Theme presets, artwork list, amenities | `src/data/themes.json` (shared by site and API) |
 | WhatsApp number, email, social links | `src/data/site.ts` |
 | All interface text (EN + AR) | `src/lib/dictionary.ts` |
 | Phone number rules (shared by site and API) | `src/data/phones.json` |
@@ -65,7 +69,7 @@ The sign-in window then offers email codes automatically: new accounts confirm t
 
 `.github/workflows/ci.yml`:
 
-- **Pull requests**: checks only what changed. Website: lint + type-check + build. Rust API: `cargo fmt`, `clippy` (WebAssembly target, warnings are errors) and unit tests.
+- **Pull requests**: checks only what changed. Website: lint + type-check + build. Rust API: `cargo fmt`, `clippy` (WebAssembly target, warnings are errors), unit tests, and the **endpoint test suite** (`api/tests/`, ~280 checks: every route as every kind of user, validation, permissions, capacity and the double-booking race, pricing switches, deadlines, CSRF and rate limits) against a real local Worker with a throwaway database.
 - **Merge to `main`**: the same checks, then deploy: database migrations → API Worker → website → a smoke test of the live site. A failed run emails whoever pushed.
 - Needs the repository secret `CLOUDFLARE_API_TOKEN` (Cloudflare token with Workers Scripts Edit, D1 Edit and Cloudflare Pages Edit).
 
@@ -85,6 +89,7 @@ npm run db:migrate:local   # create local tables
 npm run dev:api            # Rust API on http://localhost:8787
 npm run dev                # website on http://localhost:5173 (proxies /api to the local API)
 npm run test:api           # Rust unit tests
+npm run test:api:endpoints # every API endpoint against a throwaway local Worker
 ```
 
 ## Stack

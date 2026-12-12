@@ -223,6 +223,53 @@ pub fn is_slug(s: &str) -> bool {
         && !s.starts_with('-')
 }
 
+/// Multi-line text: keeps line breaks (at most one blank line in a row),
+/// drops other control characters and trailing spaces.
+pub fn clean_block(s: &str) -> String {
+    let mut out: Vec<String> = vec![];
+    for line in s.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
+        let line = clean(line);
+        if line.is_empty() && out.last().is_none_or(|l| l.is_empty()) {
+            continue;
+        }
+        out.push(line);
+    }
+    while out.last().is_some_and(|l| l.is_empty()) {
+        out.pop();
+    }
+    out.join("\n")
+}
+
+pub fn is_hex_color(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Days since 1970-01-01 for a civil date (proleptic Gregorian).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn civil_day(iso: &str) -> Option<i64> {
+    let y = iso.get(0..4)?.parse().ok()?;
+    let m = iso.get(5..7)?.parse().ok()?;
+    let d = iso.get(8..10)?.parse().ok()?;
+    Some(days_from_civil(y, m, d))
+}
+
+/// Calendar days a festival runs, counting both ends (Beirut dates, taken from
+/// the ISO strings, which carry Beirut's offset): 11 → 20 Dec is 10 days.
+pub fn festival_days(start_iso: &str, end_iso: &str) -> i64 {
+    match (civil_day(start_iso), civil_day(end_iso)) {
+        (Some(a), Some(b)) => (b - a + 1).clamp(1, 366),
+        _ => 1,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::normalize_phone as n;
@@ -242,6 +289,32 @@ mod tests {
         assert_eq!(n("71 123 4567"), None);
         assert_eq!(n("hello"), None);
         assert_eq!(n("3+123456"), None);
+    }
+
+    #[test]
+    fn days_and_text_blocks() {
+        use super::{clean_block, festival_days, is_hex_color};
+        assert_eq!(
+            festival_days("2026-12-11T16:00:00+02:00", "2026-12-20T23:00:00+02:00"),
+            10
+        );
+        assert_eq!(
+            festival_days("2026-12-31T16:00:00+02:00", "2027-01-02T01:00:00+02:00"),
+            3
+        );
+        assert_eq!(
+            festival_days("2028-02-28T10:00:00+02:00", "2028-03-01T10:00:00+02:00"),
+            3
+        );
+        assert_eq!(
+            festival_days("2026-05-01T10:00:00+03:00", "2026-05-01T22:00:00+03:00"),
+            1
+        );
+        assert_eq!(
+            clean_block("  Setup Friday 9am \r\n\n\n\nBring\tyour table \n\n"),
+            "Setup Friday 9am\n\nBring your table"
+        );
+        assert!(is_hex_color("#1e1030") && !is_hex_color("#12345") && !is_hex_color("red"));
     }
 
     #[test]

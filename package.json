@@ -13,7 +13,8 @@
     "db:migrate:local": "cd api && wrangler d1 migrations apply arys-db --local",
     "deploy:api": "cd api && wrangler deploy",
     "dev:api": "cd api && wrangler dev --port 8787",
-    "test:api": "cd api && cargo test --lib --target x86_64-unknown-linux-gnu"
+    "test:api": "cd api && cargo test --lib --target x86_64-unknown-linux-gnu",
+    "test:api:endpoints": "node api/tests/run.mjs"
   },
   "dependencies": {
     "@fontsource-variable/baloo-bhaijaan-2": "^5.3.0",

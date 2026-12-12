@@ -45,14 +45,14 @@ export async function api<T = Record<string, unknown>>(
 
 /* ---------- public forms (kept forgiving, with a WhatsApp fallback) ---------- */
 
-export type ApiResult = { ok: true } | { ok: false; status: number; error?: string }
+export type ApiResult = { ok: true; data: Record<string, unknown> } | { ok: false; status: number; error?: string }
 
 export async function postJson(path: string, body: unknown, timeoutMs = 12000): Promise<ApiResult> {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   try {
-    await api(path, { method: 'POST', body, signal: ctrl.signal })
-    return { ok: true }
+    const data = await api(path, { method: 'POST', body, signal: ctrl.signal })
+    return { ok: true, data }
   } catch (e) {
     const err = e as ApiError
     return { ok: false, status: err.status ?? 0, error: err.message }
