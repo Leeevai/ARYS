@@ -1,13 +1,16 @@
-import { motion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
 import { useId, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
-import { Check, Mail, Send } from 'lucide-react'
+import { Check, Loader2, PartyPopper, RotateCcw, Send } from 'lucide-react'
 import { useI18n } from '../lib/i18n'
 import { useAppState } from '../lib/app-state'
 import { SectionHeading } from '../components/ui'
 import { Tent } from '../art/Stickers'
 import { upcomingEvents } from '../data/events'
-import { cn, mailtoUrl, whatsappUrl } from '../lib/utils'
+import { cn, whatsappUrl } from '../lib/utils'
+import { isUnreachable, postJson } from '../lib/api'
+import { BrandIcon } from '../components/BrandIcon'
+import { CATEGORY_IDS, type TentTypeId } from '../data/options'
 import { burstFromElement } from '../lib/hooks'
 
 const TENT_COLORS = [
@@ -52,23 +55,20 @@ const inputCls =
   'h-12 w-full rounded-2xl border-[2.5px] border-ink bg-paper px-4 text-[16px] font-medium text-ink placeholder:text-ink/40 outline-none transition-shadow focus:shadow-[4px_4px_0_#7c4dff]'
 
 export function Tents() {
-  const { t, p } = useI18n()
+  const { t, p, lang } = useI18n()
   const { tentEvent, setTentEvent } = useAppState()
   const events = upcomingEvents()
-  const [tent, setTent] = useState('classic')
-  const [form, setForm] = useState({ name: '', brand: '', category: 0, phone: '' })
+  const [tent, setTent] = useState<TentTypeId>('classic')
+  const [form, setForm] = useState({ name: '', brand: '', category: 0, phone: '', website: '' })
+  const [sending, setSending] = useState(false)
+  const [sent, setSent] = useState(false)
   const ids = useId()
   const eventSlug = tentEvent || events.find((e) => e.vendors === 'open')?.slug || events[0]?.slug || ''
 
-  const submit = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault()
-    if (!form.name.trim() || !form.phone.trim()) {
-      toast.error(t.tents.form.required)
-      return
-    }
+  const whatsappText = () => {
     const ev = events.find((x) => x.slug === eventSlug)
     const tentName = t.tents.types.find((x) => x.id === tent)?.name ?? tent
-    const lines = [
+    return [
       t.tents.form.msg,
       '',
       `${t.tents.form.name}: ${form.name}`,
@@ -77,10 +77,43 @@ export function Tents() {
       ev && `${t.tents.form.event}: ${p(ev.title)}`,
       `${t.tents.form.tent}: ${tentName}`,
       `${t.tents.form.phone}: ${form.phone}`,
-    ].filter(Boolean)
-    burstFromElement(e.currentTarget.querySelector('button[type=submit]'))
-    toast.success(t.tents.form.sent)
-    window.open(whatsappUrl(lines.join('\n')), '_blank', 'noopener')
+    ]
+      .filter(Boolean)
+      .join('\n')
+  }
+
+  const submit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (sending) return
+    if (!form.name.trim() || !/^\+?[\d\s\-().]{6,24}$/.test(form.phone.trim())) {
+      toast.error(t.tents.form.required)
+      return
+    }
+    const button = e.currentTarget.querySelector('button[type=submit]')
+    setSending(true)
+    const res = await postJson('/api/tent-requests', {
+      name: form.name,
+      phone: form.phone,
+      brand: form.brand,
+      category: CATEGORY_IDS[form.category],
+      eventSlug,
+      tentType: tent,
+      lang,
+      website: form.website,
+    })
+    setSending(false)
+    if (res.ok) {
+      burstFromElement(button)
+      setSent(true)
+      return
+    }
+    if (isUnreachable(res)) {
+      // no backend reachable: fall back to WhatsApp so the request isn't lost
+      toast(t.tents.form.offline)
+      window.open(whatsappUrl(whatsappText()), '_blank', 'noopener')
+      return
+    }
+    toast.error(res.status === 429 ? t.tents.form.tooMany : t.tents.form.required)
   }
 
   return (
@@ -112,7 +145,50 @@ export function Tents() {
         </ol>
 
         {/* form */}
-        <form onSubmit={submit} className="card-pop mt-8 bg-paper p-4 text-ink shadow-[7px_7px_0_#ff3c8e] sm:p-7" noValidate>
+        <AnimatePresence mode="wait" initial={false}>
+        {sent ? (
+          <motion.div
+            key="sent"
+            initial={{ opacity: 0, scale: 0.92, rotate: -2 }}
+            animate={{ opacity: 1, scale: 1, rotate: 0 }}
+            exit={{ opacity: 0, scale: 0.95 }}
+            transition={{ type: 'spring', stiffness: 220, damping: 18 }}
+            className="card-pop mt-8 flex flex-col items-center bg-paper px-5 py-10 text-center text-ink shadow-[7px_7px_0_#1fd1a1] sm:py-14"
+            role="status"
+          >
+            <span className="grid size-16 place-items-center rounded-full border-[2.5px] border-ink bg-mint">
+              <PartyPopper className="size-8" />
+            </span>
+            <h3 className="mt-4 font-display text-3xl font-extrabold">{t.tents.form.successTitle}</h3>
+            <p className="mt-2 max-w-md text-[15.5px] text-ink-soft">{t.tents.form.successText}</p>
+            <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+              <button
+                onClick={() => {
+                  setForm({ name: '', brand: '', category: 0, phone: '', website: '' })
+                  setSent(false)
+                }}
+                className="btn-pop h-12 bg-sun px-5 text-[15px]"
+              >
+                <RotateCcw className="size-4" /> {t.tents.form.another}
+              </button>
+              <a href={whatsappUrl(whatsappText())} target="_blank" rel="noreferrer" className="btn-pop shadow-pop-sm h-12 bg-paper px-5 text-[15px]">
+                <BrandIcon name="whatsapp" className="size-4" /> {t.tents.form.orWhatsapp}
+              </a>
+            </div>
+          </motion.div>
+        ) : (
+        <motion.form
+          key="form"
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.97 }}
+          onSubmit={submit}
+          className="card-pop mt-8 bg-paper p-4 text-ink shadow-[7px_7px_0_#ff3c8e] sm:p-7"
+          noValidate
+          aria-busy={sending}
+        >
+          {/* honeypot: hidden from people, bots tend to fill it */}
+          <input type="text" name="website" tabIndex={-1} autoComplete="off" aria-hidden className="absolute -left-[9999px] h-0 w-0 opacity-0" value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} />
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h3 className="font-display text-2xl font-extrabold sm:text-3xl">{t.tents.form.title}</h3>
             <span className="text-[13px] font-semibold text-ink-soft">{t.tents.rates}</span>
@@ -128,7 +204,7 @@ export function Tents() {
                   <button
                     type="button"
                     key={ty.id}
-                    onClick={() => setTent(ty.id)}
+                    onClick={() => setTent(ty.id as TentTypeId)}
                     aria-pressed={on}
                     className={cn(
                       'relative flex flex-col items-start gap-1 rounded-2xl border-[2.5px] border-ink p-3 text-start transition-all duration-200',
@@ -198,14 +274,17 @@ export function Tents() {
           </div>
 
           <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
-            <button type="submit" className="btn-pop h-14 bg-pink px-6 text-[1.05rem] text-white sm:flex-1">
-              <Send className="size-5 rtl:-scale-x-100" /> {t.tents.form.send}
+            <button type="submit" disabled={sending} className="btn-pop h-14 bg-pink px-6 text-[1.05rem] text-white disabled:opacity-80 sm:flex-1">
+              {sending ? <Loader2 className="size-5 animate-spin" /> : <Send className="size-5 rtl:-scale-x-100" />}
+              {sending ? t.tents.form.sending : t.tents.form.send}
             </button>
-            <a href={mailtoUrl('Tent request — ARYS', `${t.tents.form.msg}\n\n${t.tents.form.name}: ${form.name}\n${t.tents.form.phone}: ${form.phone}`)} className="btn-pop shadow-pop-sm h-14 bg-paper px-6 text-[15px]">
-              <Mail className="size-5" /> {t.tents.form.email}
+            <a href={whatsappUrl(whatsappText())} target="_blank" rel="noreferrer" className="btn-pop shadow-pop-sm h-14 bg-paper px-6 text-[15px]">
+              <BrandIcon name="whatsapp" className="size-5" /> {t.tents.form.orWhatsapp}
             </a>
           </div>
-        </form>
+        </motion.form>
+        )}
+        </AnimatePresence>
       </div>
 
       <div className="relative mt-14">

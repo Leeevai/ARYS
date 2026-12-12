@@ -1,0 +1,30 @@
+{
+  // ARYS backend on Cloudflare (free plan): a Worker with a small JSON API and an
+  // admin page, backed by a D1 (SQLite) database. The website itself is static
+  // and hosted on GitHub Pages; it calls this API.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "arys",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-01",
+  "account_id": "1d79bc66b16f57c16c28621ec317cafc",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "arys-db",
+      "database_id": "a2eee2f4-4e74-4b2e-817c-2b5eec0ea2d8",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    // The public website; visiting the Worker's root redirects here.
+    "SITE_URL": "https://leeevai.github.io/ARYS/",
+    // Websites allowed to call the API (comma separated).
+    "ALLOWED_ORIGINS": "https://leeevai.github.io"
+  }
+  // Secrets (set with `npx wrangler secret put <NAME>`, never committed):
+  //   ADMIN_PASSWORD  password for /admin (username: admin)
+  //   IP_SALT         random string used to hash visitor IPs for rate limiting
+}

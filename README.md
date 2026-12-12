@@ -28,21 +28,42 @@ Vite · React 19 · TypeScript · Tailwind CSS v4 · Motion · Lenis · vaul · 
 
 > ⚠️ Events, stats, contact details and social handles are **placeholders** for the preview. Replace them with the real ones.
 
+## Backend (Cloudflare, free plan)
+
+The website is static (GitHub Pages). Forms post to a small API on **Cloudflare Workers** with a **D1** (SQLite) database, which fits well within the free plan:
+
+| | |
+| --- | --- |
+| API | `https://arys.hassanmohseen22.workers.dev/api/...` (code in `worker/index.ts`) |
+| Admin | `https://arys.hassanmohseen22.workers.dev/admin`: user `admin`, password stored as the `ADMIN_PASSWORD` secret |
+| Database | D1 `arys-db` (Eastern Europe), tables in `migrations/` |
+
+- `POST /api/tent-requests` saves the vendor tent form and `POST /api/signups` saves "Join the ARYS family".
+- Inputs are validated, a hidden honeypot field catches bots, only the ARYS site may post, and each visitor is limited to 5 submissions per 10 minutes (IPs are stored only as salted hashes).
+- The admin page lists requests and sign-ups with call and WhatsApp links, lets you set each tent request to new / contacted / confirmed / declined, and downloads CSVs for Excel or Google Sheets.
+- If the API can't be reached, the forms fall back to opening WhatsApp, so no request is lost.
+
+Change the admin password:
+
+```bash
+npx wrangler secret put ADMIN_PASSWORD
+```
+
 ## Develop
 
 ```bash
 npm install
-npm run dev
+npm run db:migrate:local   # once: create local tables
+npm run dev:api            # API on http://localhost:8787 (copy .dev.vars.example to .dev.vars first)
+npm run dev                # website on http://localhost:5173, talks to the local API
 ```
 
-## Deploy to GitHub Pages
+## Deploy
 
 ```bash
-npm run deploy
+npm run deploy       # website → GitHub Pages (gh-pages branch)
+npm run deploy:api   # API → Cloudflare Workers
+npm run db:migrate   # apply new files in migrations/ to the live database
 ```
 
-This builds the site and publishes `dist/` to the `gh-pages` branch. In the repo's **Settings → Pages**, the source should be "Deploy from a branch → `gh-pages` / root". The site is then served at `https://<owner>.github.io/ARYS/`.
-
-## Future-ready
-
-The data layer (`src/data/*`) and the app state (`src/lib/app-state.tsx`) are kept separate from the UI, so attendee sign-ups, tent reservations and an events API can be plugged in later without redesigning the pages.
+Wrangler needs a Cloudflare API token (`CLOUDFLARE_API_TOKEN`) with Workers Scripts Edit and D1 Edit permissions.
