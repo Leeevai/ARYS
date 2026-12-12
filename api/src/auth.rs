@@ -346,9 +346,13 @@ pub async fn login(
         return Err(ApiError::Auth("Wrong email or password"));
     }
     let ip = ip_hash(&state, &headers);
+    // Limits: 10 failures per visitor, 5 per visitor and account, and a high
+    // per-account ceiling against spread-out guessing. A stranger can't lock
+    // the real owner out with a handful of wrong passwords.
     let fails_ip = count(&state, "SELECT COUNT(*) AS n FROM login_attempts WHERE ip_hash = ?1 AND ok = 0 AND created_at > datetime('now', '-15 minutes')", &[ip.as_str().into()]).await?;
+    let fails_pair = count(&state, "SELECT COUNT(*) AS n FROM login_attempts WHERE ip_hash = ?1 AND email = ?2 AND ok = 0 AND created_at > datetime('now', '-15 minutes')", &[ip.as_str().into(), email.as_str().into()]).await?;
     let fails_email = count(&state, "SELECT COUNT(*) AS n FROM login_attempts WHERE email = ?1 AND ok = 0 AND created_at > datetime('now', '-15 minutes')", &[email.as_str().into()]).await?;
-    if fails_ip >= 10.0 || fails_email >= 8.0 {
+    if fails_ip >= 10.0 || fails_pair >= 5.0 || fails_email >= 50.0 {
         return Err(ApiError::TooMany);
     }
 
@@ -493,7 +497,8 @@ pub async fn request_code(
     let ip = ip_hash(&state, &headers);
     let recent_email = count(&state, "SELECT COUNT(*) AS n FROM login_codes WHERE email = ?1 AND created_at > datetime('now', '-15 minutes')", &[email_addr.as_str().into()]).await?;
     let recent_ip = count(&state, "SELECT COUNT(*) AS n FROM login_codes WHERE ip_hash = ?1 AND created_at > datetime('now', '-15 minutes')", &[ip.as_str().into()]).await?;
-    if recent_email >= 3.0 || recent_ip >= 10.0 {
+    let today_ip = count(&state, "SELECT COUNT(*) AS n FROM login_codes WHERE ip_hash = ?1 AND created_at > datetime('now', '-1 day')", &[ip.as_str().into()]).await?;
+    if recent_email >= 3.0 || recent_ip >= 10.0 || today_ip >= 20.0 {
         return Err(ApiError::TooMany);
     }
     let today = count(
@@ -539,7 +544,15 @@ pub async fn request_code(
 struct CodeRow {
     id: f64,
     code_hash: String,
-    attempts: f64,
+}
+
+/// Count a wrong or reused code against the visitor (per-IP limit) and answer generically.
+async fn code_failure(db: &worker::D1Database, ip: &str, email: &str) -> ApiResult {
+    db.prepare("INSERT INTO login_attempts (ip_hash, email, ok) VALUES (?1, ?2, 0)")
+        .bind(&[ip.into(), email.into()])?
+        .run()
+        .await?;
+    Err(ApiError::Auth("That code is wrong or has expired"))
 }
 
 /// POST /api/auth/code/verify { email, code }
@@ -561,28 +574,40 @@ pub async fn verify_code(
         .filter(char::is_ascii_digit)
         .collect();
     let db = state.env.d1("DB")?;
+    let ip = ip_hash(&state, &headers);
+    if count(&state, "SELECT COUNT(*) AS n FROM login_attempts WHERE ip_hash = ?1 AND ok = 0 AND created_at > datetime('now', '-15 minutes')", &[ip.as_str().into()]).await? >= 10.0 {
+        return Err(ApiError::TooMany);
+    }
     let row = db
-        .prepare("SELECT id, code_hash, attempts FROM login_codes WHERE email = ?1 AND used = 0 AND expires_at > datetime('now') ORDER BY id DESC LIMIT 1")
+        .prepare("SELECT id, code_hash FROM login_codes WHERE email = ?1 AND used = 0 AND expires_at > datetime('now') ORDER BY id DESC LIMIT 1")
         .bind(&[email_addr.as_str().into()])?
         .first::<CodeRow>(None)
         .await?;
     let Some(row) = row else {
         return Err(ApiError::Auth("That code is wrong or has expired"));
     };
-    if row.attempts >= 5.0 {
+    // Spend one of the 5 attempts *before* comparing, in a single statement, so
+    // parallel guesses can't get more than 5 tries at a code.
+    let spent = db
+        .prepare("UPDATE login_codes SET attempts = attempts + 1 WHERE id = ?1 AND used = 0 AND attempts < 5 RETURNING attempts")
+        .bind(&[row.id.into()])?
+        .first::<f64>(Some("attempts"))
+        .await?;
+    if spent.is_none() {
         return Err(ApiError::TooMany);
     }
     if code.len() != 6 || code_hash(&email_addr, &code, &pepper(&state)?) != row.code_hash {
-        db.prepare("UPDATE login_codes SET attempts = attempts + 1 WHERE id = ?1")
-            .bind(&[row.id.into()])?
-            .run()
-            .await?;
-        return Err(ApiError::Auth("That code is wrong or has expired"));
+        return code_failure(&db, &ip, &email_addr).await;
     }
-    db.prepare("UPDATE login_codes SET used = 1 WHERE id = ?1")
+    // claim the code exactly once
+    let claimed = db
+        .prepare("UPDATE login_codes SET used = 1 WHERE id = ?1 AND used = 0 RETURNING id")
         .bind(&[row.id.into()])?
-        .run()
+        .first::<f64>(Some("id"))
         .await?;
+    if claimed.is_none() {
+        return code_failure(&db, &ip, &email_addr).await;
+    }
     let row = match load_user_by_email(&state, &email_addr).await? {
         Some(r) => r,
         None => {
@@ -608,12 +633,23 @@ pub async fn verify_code(
     if user.disabled {
         return Err(ApiError::Auth("That code is wrong or has expired"));
     }
-    db.prepare("UPDATE users SET email_verified = 1 WHERE id = ?1")
-        .bind(&[(user.id as f64).into()])?
-        .run()
-        .await?;
+    // First proof that this person owns the email: an account registered with it
+    // earlier (before codes were on) may have been set up by someone else, so its
+    // password and sessions go. The owner can set a new password right away.
+    let had_proof = user.email_verified;
+    if !had_proof {
+        db.prepare("UPDATE users SET email_verified = 1, password_hash = NULL, updated_at = datetime('now') WHERE id = ?1")
+            .bind(&[(user.id as f64).into()])?
+            .run()
+            .await?;
+        db.prepare("DELETE FROM sessions WHERE user_id = ?1")
+            .bind(&[(user.id as f64).into()])?
+            .run()
+            .await?;
+    }
     let user = User {
         email_verified: true,
+        has_password: had_proof && user.has_password,
         ..user
     };
     let cookie = start_session(&state, user.id, &headers, "code").await?;

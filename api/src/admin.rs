@@ -789,6 +789,11 @@ pub async fn create_user(
         Some(p) => Some(normalize_phone(&p).ok_or_else(|| bad(PHONE_ERROR))?),
         None => None,
     };
+    if !actor.is_super && super_emails(&state).iter().any(|s| s == &email) {
+        return Err(ApiError::Forbidden(
+            "This email belongs to a super admin. Only a super admin can add it.",
+        ));
+    }
     if scalar(
         &state,
         "SELECT COUNT(*) AS n FROM users WHERE email = ?1",
@@ -869,28 +874,53 @@ pub async fn update_user(
         None if body.get("phone").is_some() => None,
         None => target.phone.clone(),
     };
-    let p = perms_input(&body, Some(&target));
-    let disabled = boolean(&body, "disabled").unwrap_or(target.disabled);
     let d = db(&state)?;
-    d.prepare("UPDATE users SET name = ?1, phone = ?2, is_admin = ?3, can_manage_events = ?4, can_manage_tents = ?5, can_view_members = ?6, can_manage_admins = ?7, disabled = ?8, updated_at = datetime('now') WHERE id = ?9")
+    if target.is_super {
+        // A super's access comes from the SUPER_ADMIN_EMAILS secret, so only their
+        // name and phone are stored here (their permission columns stay as they are).
+        d.prepare(
+            "UPDATE users SET name = ?1, phone = ?2, updated_at = datetime('now') WHERE id = ?3",
+        )
         .bind(&[
             name.as_str().into(),
             phone.as_deref().map(JsValue::from).unwrap_or(JsValue::NULL),
-            b(p.is_admin).into(),
-            b(p.events).into(),
-            b(p.tents).into(),
-            b(p.members).into(),
-            b(p.admins).into(),
-            b(disabled).into(),
             num(id),
         ])?
         .run()
         .await?;
-    if disabled {
-        d.prepare("DELETE FROM sessions WHERE user_id = ?1")
-            .bind(&[num(id)])?
+    } else {
+        let p = perms_input(&body, Some(&target));
+        let disabled = boolean(&body, "disabled").unwrap_or(target.disabled);
+        d.prepare("UPDATE users SET name = ?1, phone = ?2, is_admin = ?3, can_manage_events = ?4, can_manage_tents = ?5, can_view_members = ?6, can_manage_admins = ?7, disabled = ?8, updated_at = datetime('now') WHERE id = ?9")
+            .bind(&[
+                name.as_str().into(),
+                phone.as_deref().map(JsValue::from).unwrap_or(JsValue::NULL),
+                b(p.is_admin).into(),
+                b(p.events).into(),
+                b(p.tents).into(),
+                b(p.members).into(),
+                b(p.admins).into(),
+                b(disabled).into(),
+                num(id),
+            ])?
             .run()
             .await?;
+        // Promoting an account whose email was never confirmed: whoever registered it
+        // may not own the email, so its password and sessions go (the dialog then
+        // generates a fresh password for the new admin).
+        let promoted_unverified = p.is_admin && !target.is_admin && !target.email_verified;
+        if promoted_unverified {
+            d.prepare("UPDATE users SET password_hash = NULL WHERE id = ?1")
+                .bind(&[num(id)])?
+                .run()
+                .await?;
+        }
+        if disabled || promoted_unverified {
+            d.prepare("DELETE FROM sessions WHERE user_id = ?1")
+                .bind(&[num(id)])?
+                .run()
+                .await?;
+        }
     }
     let updated = user_by_id(&state, id).await?;
     let detail = format!(

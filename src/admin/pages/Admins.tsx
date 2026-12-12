@@ -53,7 +53,8 @@ export function PermissionsDialog({ target, promote, onClose, onSaved }: { targe
     setBusy(true)
     try {
       const d = await api<{ user: User }>(`/api/admin/users/${target.id}`, { method: 'PATCH', body: { isAdmin: true, perms } })
-      if (promote && !target.hasPassword) {
+      // a fresh password when they had none, or the server dropped an unconfirmed one
+      if (promote && !d.user.hasPassword) {
         const p = await api<{ password: string }>(`/api/admin/users/${target.id}/password`, { method: 'POST' })
         setSaved(d.user)
         setPassword(p.password)
@@ -76,7 +77,11 @@ export function PermissionsDialog({ target, promote, onClose, onSaved }: { targe
           {PERMS.map((p) => (
             <Switch key={p.key} checked={perms[p.key]} onChange={(v) => setPerms({ ...perms, [p.key]: v })} label={p.label} description={p.description} />
           ))}
-          {promote && !target.hasPassword && <p className="rounded-lg bg-violet-50 p-3 text-xs text-violet-800">They don’t have a password yet. We’ll create one for them on the next step.</p>}
+          {promote && (!target.hasPassword || !target.emailVerified) && (
+            <p className="rounded-lg bg-violet-50 p-3 text-xs text-violet-800">
+              {target.hasPassword ? 'Their email isn’t confirmed yet, so for safety we’ll replace their password with a new one on the next step.' : 'They don’t have a password yet. We’ll create one for them on the next step.'}
+            </p>
+          )}
           <div className="flex justify-end gap-2 pt-2">
             <Button onClick={onClose}>Cancel</Button>
             <Button variant="primary" loading={busy} onClick={save}>

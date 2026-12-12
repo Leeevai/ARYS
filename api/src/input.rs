@@ -242,10 +242,17 @@ pub fn is_bot(body: &Value) -> bool {
 }
 
 pub fn ip_hash(state: &AppState, headers: &HeaderMap) -> String {
-    let ip = headers
+    let raw = headers
         .get("cf-connecting-ip")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("unknown");
+    let ip = match raw.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V6(v6)) => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        _ => raw.to_string(),
+    };
     let salt = state
         .env
         .secret("IP_SALT")
