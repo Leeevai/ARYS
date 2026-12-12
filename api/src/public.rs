@@ -128,7 +128,7 @@ pub async fn events(State(state): State<AppState>) -> ApiResult {
     let mut res = axum::Json(json!({ "events": list })).into_response();
     res.headers_mut().insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("public, max-age=60"),
+        HeaderValue::from_static("no-cache"),
     );
     Ok(res)
 }

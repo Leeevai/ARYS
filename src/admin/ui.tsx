@@ -100,13 +100,25 @@ export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
   return <select {...props} className={cn(controlCls, 'pe-8', props.className)} />
 }
 
-export function Field({ label, hint, children, className }: { label: string; hint?: ReactNode; children: ReactNode; className?: string }) {
+/** Labelled control. Use `group` for a set of buttons (a <label> may only wrap one control). */
+export function Field({ label, hint, children, className, group }: { label: string; hint?: ReactNode; children: ReactNode; className?: string; group?: boolean }) {
+  const head = (
+    <span className="flex items-baseline justify-between gap-2 text-[13px] font-medium text-zinc-700">
+      {label}
+      {hint && <span className="text-xs font-normal text-zinc-400">{hint}</span>}
+    </span>
+  )
+  if (group) {
+    return (
+      <div role="group" aria-label={label} className={cn('flex flex-col gap-1.5', className)}>
+        {head}
+        {children}
+      </div>
+    )
+  }
   return (
     <label className={cn('flex flex-col gap-1.5', className)}>
-      <span className="flex items-baseline justify-between gap-2 text-[13px] font-medium text-zinc-700">
-        {label}
-        {hint && <span className="text-xs font-normal text-zinc-400">{hint}</span>}
-      </span>
+      {head}
       {children}
     </label>
   )
