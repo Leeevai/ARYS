@@ -1,70 +1,90 @@
 # ARYS — festival website
 
-Mobile-first front end for **ARYS**, a non-profit that runs seasonal festivals across Lebanon and the Arab world (Christmas villages, Ramadan nights, spring fairs and summer fests) with market tents, food, music and a kids zone.
+**Live:** https://arys-lb.pages.dev · **Admin:** https://arys-lb.pages.dev/admin
+
+Mobile-first website for **ARYS**, a non-profit that runs seasonal festivals across Lebanon and the Arab world (Christmas villages, Ramadan nights, spring fairs and summer fests) with market tents, food, music and a kids zone. Everything runs on Cloudflare's free plan.
 
 ## What's inside
 
-- **Live "washed paint" logo**: a custom WebGL marbling shader fills the ARYS wordmark. Scrolling stirs and re-mixes the colours, scrolling back un-mixes them, and tapping or hovering the logo swirls the paint (`src/lib/paint.ts`, `src/components/PaintLogo.tsx`).
+- **Live "washed paint" logo**: a custom WebGL marbling shader fills the ARYS wordmark. Scrolling stirs and re-mixes the colours, and tapping or hovering swirls the paint (`src/lib/paint.ts`, `src/components/PaintLogo.tsx`).
 - **English / Arabic** with full right-to-left layout and Arabic display fonts (`src/lib/dictionary.ts`).
-- **Phone-first navigation**: a bottom tab bar on phones, a pill nav on desktop, and smooth scrolling.
-- **Events**: filterable "ticket" cards and a details drawer (bottom sheet on phones) with countdown, directions, add to Google or Apple calendar (.ics), share and WhatsApp. Events deep-link via `#event=<slug>`.
-- **Stacking season cards**, a scroll-reveal story, animated stats, a bento "what's inside" grid, the kids zone with a balloon-pop mini game, the tent request form (sends via WhatsApp), socials, FAQ and contact.
-- Custom SVG illustrations throughout (`src/art/`), with no stock photos.
-- **BoardUI components** (`src/components/boardui/`): the Date Calendar, Segmented Control and Direction Provider from [BoardUI](https://www.boardui.com) (MIT), restyled in the ARYS look. They power the Events **List / Calendar** switch: a month calendar where each festival shows as a coloured band, with jump-to-month chips. The calendar code loads only when someone opens that view.
+- **Phone-first**: bottom tab bar on phones, pill nav on desktop, smooth scrolling.
+- **Festivals from the database**: filterable "ticket" cards, a month calendar (BoardUI), and a details drawer with photos, countdown, directions, add to calendar, share and WhatsApp. Each festival deep-links via `#event=<slug>`.
+- **Accounts**: anyone can create an account (email + 6-digit email code, or a password). Members get a simple *My account* page; admins also get the dashboard.
+- **Forms**: tent requests and "Join the ARYS family" save to the database, with phone numbers validated (Lebanese numbers the local way, other countries with their code). If the API can't be reached, the forms fall back to WhatsApp.
+- **Admin dashboard** (`/admin`, English): overview charts, festivals editor (both languages, dates in Beirut time, photos, publish switch), tent requests (status, notes, call/WhatsApp, CSV), members (CSV, make admin), admins and their permissions, and an activity log.
 
-## Stack
+## How it runs (all free)
 
-Vite · React 19 · TypeScript · Tailwind CSS v4 · Motion · Lenis · vaul · Radix Accordion · React Aria (via BoardUI) · sonner · canvas-confetti · lucide-react
+```
+Phone / browser ──► Cloudflare Pages  arys-lb.pages.dev   (static site, served from the nearest data centre: Beirut for Lebanon)
+                         │  /api/*  (Pages Function, service binding — same origin, no CORS)
+                         ▼
+                    Rust API Worker "arys"  (axum on workers-rs, WebAssembly; no public URL)
+                         ├── D1 "arys-db"   SQLite: users, sessions, festivals, tent requests, audit log  (Eastern Europe, the closest region to Lebanon)
+                         └── KV "IMAGES"    festival photos
+```
+
+| Free plan limit | ARYS usage at ~100 visitors/day |
+| --- | --- |
+| Workers: 100,000 requests/day, 10 ms CPU each | API calls only; static files don't count |
+| D1: 5 GB, 5 million row reads/day | tiny |
+| KV: 1 GB, 1,000 writes/day | one write per uploaded photo |
+| Brevo (email codes): 300 emails/day | capped at 250/day by the API |
+
+## Accounts and permissions
+
+The `users` table has one row per person with simple flags: `is_admin`, `can_manage_events`, `can_manage_tents`, `can_view_members`, `can_manage_admins`, `disabled`, `email_verified`.
+
+- **Super admins** are the emails in the `SUPER_ADMIN_EMAILS` secret. They always have every permission and can't be disabled, demoted or deleted.
+- Admins with *Manage admins* can add admins (a password is generated and shown once), change permissions, reset passwords and disable accounts.
+- Passwords are hashed with PBKDF2-SHA256 plus a secret pepper. Sessions are random tokens in an `HttpOnly; Secure; SameSite=Lax` cookie (only their SHA-256 is stored). Sign-in is rate limited, every change needs a same-origin request, and admin actions go to the activity log.
+- The site sends strict security headers (CSP, HSTS, no framing) from `public/_headers`.
+
+### Email sign-in codes (free, no domain needed)
+
+1. Create a free account at brevo.com and verify a sender address (e.g. a Gmail address for ARYS).
+2. Brevo → SMTP & API → **API keys** → create one.
+3. Cloudflare dashboard → Workers & Pages → **arys** → Settings → Variables and Secrets → add two **secrets**: `BREVO_API_KEY` (the key) and `EMAIL_FROM` (e.g. `ARYS <arys.lb@gmail.com>`).
+
+The sign-in window then offers email codes automatically: new accounts confirm their email with a code, and "forgot password" works by signing in with a code. Once ARYS owns a domain, `RESEND_API_KEY` works instead of Brevo.
 
 ## Editing content
 
 | What | Where |
 | --- | --- |
-| Events (dates, venues, highlights) | `src/data/events.ts` |
+| Festivals, photos, dates | the admin dashboard → Festivals |
 | WhatsApp number, email, social links | `src/data/site.ts` |
 | All interface text (EN + AR) | `src/lib/dictionary.ts` |
+| Phone number rules (shared by site and API) | `src/data/phones.json` |
 | Season colours | `src/data/seasons.ts` |
-| Logo palettes along the scroll | `PALETTES` in `src/lib/paint.ts` |
 
-> ⚠️ Events, stats, contact details and social handles are **placeholders** for the preview. Replace them with the real ones.
+> Email and social handles in `src/data/site.ts` are still placeholders. The WhatsApp number (+961 76 512 763) is real.
 
-## Backend (Cloudflare, free plan)
+## Deploys (CI/CD)
 
-The website is static (GitHub Pages). Forms post to a small **Rust** API (axum on **Cloudflare Workers** via workers-rs, compiled to WebAssembly) with a **D1** (SQLite) database, which fits well within the free plan:
+`.github/workflows/ci.yml`:
 
-| | |
-| --- | --- |
-| API | `https://arys.hassanmohseen22.workers.dev/api/...` (Rust code in `api/src/`) |
-| Admin | `https://arys.hassanmohseen22.workers.dev/admin`: user `admin`, password stored as the `ADMIN_PASSWORD` secret |
-| Database | D1 `arys-db` (Eastern Europe), tables in `api/migrations/` |
+- **Pull requests**: checks only what changed. Website: lint + type-check + build. Rust API: `cargo fmt`, `clippy` (WebAssembly target, warnings are errors) and unit tests.
+- **Merge to `main`**: the same checks, then deploy: database migrations → API Worker → website → a smoke test of the live site. A failed run emails whoever pushed.
+- Needs the repository secret `CLOUDFLARE_API_TOKEN` (Cloudflare token with Workers Scripts Edit, D1 Edit and Cloudflare Pages Edit).
 
-- `POST /api/tent-requests` saves the vendor tent form and `POST /api/signups` saves "Join the ARYS family".
-- Inputs are validated, a hidden honeypot field catches bots, only the ARYS site may post, and each visitor is limited to 5 submissions per 10 minutes (IPs are stored only as salted hashes).
-- The admin page lists requests and sign-ups with call and WhatsApp links, lets you set each tent request to new / contacted / confirmed / declined, and downloads CSVs for Excel or Google Sheets.
-- If the API can't be reached, the forms fall back to opening WhatsApp, so no request is lost.
+Manual deploy, if ever needed: `npm run db:migrate`, `npm run deploy:api`, `npm run deploy`.
 
-Change the admin password:
-
-```bash
-cd api && npx wrangler secret put ADMIN_PASSWORD
-```
+**Server access:** there's no server to SSH into (Cloudflare runs the code). Instead: live logs with `cd api && npx wrangler tail`, request logs in the Cloudflare dashboard (Workers & Pages → arys → Logs), and the database console (D1 → arys-db → Console), or `npx wrangler d1 execute arys-db --remote --command "SELECT ..."`.
 
 ## Develop
 
 ```bash
 npm install
 rustup target add wasm32-unknown-unknown && cargo install worker-build   # once
-npm run db:migrate:local   # once: create local tables
-npm run dev:api            # Rust API on http://localhost:8787 (copy api/.dev.vars.example to api/.dev.vars first)
-npm run dev                # website on http://localhost:5173, talks to the local API
+cp api/.dev.vars.example api/.dev.vars                                   # once, local-only secrets
+npm run db:migrate:local   # create local tables
+npm run dev:api            # Rust API on http://localhost:8787
+npm run dev                # website on http://localhost:5173 (proxies /api to the local API)
+npm run test:api           # Rust unit tests
 ```
 
-## Deploy
+## Stack
 
-```bash
-npm run deploy       # website → GitHub Pages (gh-pages branch)
-npm run deploy:api   # Rust API → Cloudflare Workers
-npm run db:migrate   # apply new files in api/migrations/ to the live database
-```
-
-Wrangler needs a Cloudflare API token (`CLOUDFLARE_API_TOKEN`) with Workers Scripts Edit and D1 Edit permissions.
+Vite · React 19 · TypeScript · Tailwind CSS v4 · Motion · Lenis · vaul · Radix · React Aria (via BoardUI) · sonner · canvas-confetti · lucide-react · Rust (axum, workers-rs) · Cloudflare Pages, Workers, D1, KV

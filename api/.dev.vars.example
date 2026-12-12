@@ -2,3 +2,8 @@
 PASSWORD_PEPPER=any-long-random-string
 SUPER_ADMIN_EMAILS=you@example.com
 IP_SALT=any-random-string
+# Optional: email sign-in codes (Brevo free plan). For local testing you can point
+# BREVO_API_URL at a mock server instead of Brevo.
+# BREVO_API_KEY=xkeysib-...
+# EMAIL_FROM=ARYS <arys.lb@gmail.com>
+# BREVO_API_URL=http://127.0.0.1:9911/
