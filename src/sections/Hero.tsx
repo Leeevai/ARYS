@@ -7,7 +7,8 @@ import { useI18n } from '../lib/i18n'
 import { useAppState } from '../lib/app-state'
 import { burstFromElement, useNow } from '../lib/hooks'
 import { cn, dayAndMonth, scrollToId } from '../lib/utils'
-import { upcomingEvents, eventStatus } from '../data/events'
+import { eventStatus } from '../data/events'
+import { useEvents } from '../lib/events-store'
 import { SEASON_THEME } from '../data/seasons'
 import * as S from '../art/Stickers'
 
@@ -159,7 +160,7 @@ function Countdown({ target }: { target: string }) {
 function NextEventCard() {
   const { t, p, lang, dir } = useI18n()
   const { openEvent } = useAppState()
-  const next = upcomingEvents()[0]
+  const next = useEvents().upcoming[0]
   if (!next) return null
   const theme = SEASON_THEME[next.season]
   const { day, month } = dayAndMonth(next.start, lang)

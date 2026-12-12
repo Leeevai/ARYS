@@ -6,7 +6,7 @@ import { useI18n } from '../lib/i18n'
 import { useAppState } from '../lib/app-state'
 import { SectionHeading } from '../components/ui'
 import { Tent } from '../art/Stickers'
-import { upcomingEvents } from '../data/events'
+import { useEvents } from '../lib/events-store'
 import { cn, whatsappUrl } from '../lib/utils'
 import { isUnreachable, postJson } from '../lib/api'
 import { BrandIcon } from '../components/BrandIcon'
@@ -57,7 +57,7 @@ const inputCls =
 export function Tents() {
   const { t, p, lang } = useI18n()
   const { tentEvent, setTentEvent } = useAppState()
-  const events = upcomingEvents()
+  const events = useEvents().upcoming
   const [tent, setTent] = useState<TentTypeId>('classic')
   const [form, setForm] = useState({ name: '', brand: '', category: 0, phone: '', website: '' })
   const [sending, setSending] = useState(false)

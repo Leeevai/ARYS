@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { EVENTS, type Season } from '../data/events'
+import type { Season } from '../data/events'
 
 interface AppState {
   eventSlug: string | null
@@ -15,7 +15,7 @@ const Ctx = createContext<AppState | null>(null)
 
 const slugFromHash = () => {
   const m = window.location.hash.match(/event=([\w-]+)/)
-  return m && EVENTS.some((e) => e.slug === m[1]) ? m[1] : null
+  return m ? m[1] : null
 }
 
 export function AppStateProvider({ children }: { children: ReactNode }) {

@@ -2,7 +2,7 @@ import { Drawer } from 'vaul'
 import { toast } from 'sonner'
 import { CalendarPlus, Clock, MapPin, Navigation, Share2, Store, X, CalendarDays, Sparkles } from 'lucide-react'
 import { useEffect } from 'react'
-import { EVENTS } from '../data/events'
+import { useEvents } from '../lib/events-store'
 import { SEASON_THEME } from '../data/seasons'
 import { useAppState } from '../lib/app-state'
 import { useI18n } from '../lib/i18n'
@@ -20,7 +20,7 @@ export function EventDrawer() {
   const { eventSlug, closeEvent, setTentEvent } = useAppState()
   const { t, p, pl, lang, dir } = useI18n()
   const desktop = useMediaQuery('(min-width: 768px)')
-  const ev = EVENTS.find((e) => e.slug === eventSlug)
+  const ev = useEvents().bySlug(eventSlug)
   const open = !!ev
 
   useEffect(() => {
@@ -73,18 +73,27 @@ export function EventDrawer() {
               {!desktop && <div className="absolute top-2.5 left-1/2 z-10 h-1.5 w-12 -translate-x-1/2 rounded-full bg-ink/30" />}
               <div data-lenis-prevent className="no-scrollbar flex-1 overflow-y-auto overscroll-contain">
                 {/* header band */}
-                <div className="relative overflow-hidden border-b-[2.5px] border-ink px-5 pt-8 pb-5" style={{ background: theme.bg, color: theme.fg }}>
-                  <div className="dot-grid absolute inset-0 opacity-30" style={{ ['--dot' as string]: theme.fg }} />
-                  <div className="pointer-events-none absolute -bottom-6 w-44 opacity-95 ltr:-right-4 rtl:-left-4 sm:w-52">
-                    <Scene />
-                  </div>
+                <div className="relative overflow-hidden border-b-[2.5px] border-ink px-5 pt-8 pb-5" style={{ background: theme.bg, color: ev.cover ? '#fff' : theme.fg }}>
+                  {ev.cover ? (
+                    <>
+                      <img src={ev.cover.url} alt={ev.cover.alt || ''} className="absolute inset-0 size-full object-cover" />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/35 to-black/10" />
+                    </>
+                  ) : (
+                    <>
+                      <div className="dot-grid absolute inset-0 opacity-30" style={{ ['--dot' as string]: theme.fg }} />
+                      <div className="pointer-events-none absolute -bottom-6 w-44 opacity-95 ltr:-right-4 rtl:-left-4 sm:w-52">
+                        <Scene />
+                      </div>
+                    </>
+                  )}
                   <Drawer.Close
                     className="btn-pop shadow-pop-sm absolute top-4 size-10 bg-paper text-ink ltr:right-4 rtl:left-4"
                     aria-label={t.drawer.close}
                   >
                     <X className="size-5" />
                   </Drawer.Close>
-                  <div className="relative max-w-[68%]">
+                  <div className={cn('relative', ev.cover ? 'max-w-full pt-24' : 'max-w-[68%]')}>
                     <StatusBadge event={ev} className="mb-3" />
                     <Drawer.Title className="font-display text-[2rem] leading-[1] font-extrabold tracking-tight rtl:leading-[1.2] rtl:tracking-normal">
                       {p(ev.title)}
@@ -120,6 +129,20 @@ export function EventDrawer() {
                       ))}
                     </ul>
                   </div>
+
+                  {/* photos */}
+                  {ev.images && ev.images.length > 1 && (
+                    <div>
+                      <h3 className="mb-3 text-lg font-extrabold">{t.drawer.photos}</h3>
+                      <div className="no-scrollbar -mx-5 flex snap-x snap-mandatory gap-2.5 overflow-x-auto px-5 pb-1">
+                        {ev.images.map((img) => (
+                          <a key={img.id} href={img.url} target="_blank" rel="noreferrer" className="pop-border block h-36 shrink-0 snap-start overflow-hidden rounded-2xl bg-cream">
+                            <img src={img.url} alt={img.alt || p(ev.title)} loading="lazy" className="h-full w-auto object-cover" />
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {/* calendar */}
                   <div>

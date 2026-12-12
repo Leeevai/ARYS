@@ -1,14 +1,18 @@
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { MotionConfig, motion, useScroll, useSpring } from 'motion/react'
 import Lenis from 'lenis'
 import { Toaster } from 'sonner'
 import { I18nProvider, useI18n } from './lib/i18n'
 import { AppStateProvider } from './lib/app-state'
+import { AuthProvider } from './lib/auth'
+import { EventsProvider } from './lib/events-store'
+import { usePath } from './lib/router'
 import { registerLenis } from './lib/utils'
 import { Header } from './components/Header'
 import { Loader } from './components/Loader'
 import { Marquee } from './components/Marquee'
 import { EventDrawer } from './components/EventDrawer'
+import { AuthDialog } from './components/AuthDialog'
 import { Hero } from './sections/Hero'
 import { Intro } from './sections/Intro'
 import { Seasons } from './sections/Seasons'
@@ -19,6 +23,10 @@ import { Tents } from './sections/Tents'
 import { Connect, Contact, Faq } from './sections/Connect'
 import { Footer } from './sections/Footer'
 import { DirectionProvider } from './components/boardui/direction'
+
+// Only people who open these pages download them.
+const AccountPage = lazy(() => import('./pages/AccountPage'))
+const AdminApp = lazy(() => import('./admin/AdminApp'))
 
 function ScrollProgress() {
   const { scrollYProgress } = useScroll()
@@ -44,12 +52,11 @@ function useSmoothScroll() {
   }, [])
 }
 
-function Page() {
-  const { t, dir, lang } = useI18n()
+function Site() {
+  const { t } = useI18n()
   useSmoothScroll()
   return (
-    // BoardUI DirectionProvider: keeps React Aria keyboard + date formatting in step with EN/AR
-    <DirectionProvider locale={lang === 'ar' ? 'ar-LB-u-nu-latn' : 'en-GB'}>
+    <>
       <a href="#main" className="sr-only z-[100] rounded-full bg-ink px-4 py-2 text-paper focus:not-sr-only focus:fixed focus:top-3 focus:left-3">
         {t.meta.skip}
       </a>
@@ -71,6 +78,40 @@ function Page() {
       </main>
       <Footer />
       <EventDrawer />
+    </>
+  )
+}
+
+function PageFallback() {
+  return <div className="grid min-h-svh place-items-center bg-cream" aria-busy />
+}
+
+function Routes() {
+  const path = usePath()
+  if (path === '/admin' || path.startsWith('/admin/')) {
+    return (
+      <Suspense fallback={<div className="min-h-svh bg-[#f6f6f8]" aria-busy />}>
+        <AdminApp />
+      </Suspense>
+    )
+  }
+  if (path === '/account') {
+    return (
+      <Suspense fallback={<PageFallback />}>
+        <AccountPage />
+      </Suspense>
+    )
+  }
+  return <Site />
+}
+
+function Shell() {
+  const { dir, lang } = useI18n()
+  return (
+    // BoardUI DirectionProvider: keeps React Aria keyboard + date formatting in step with EN/AR
+    <DirectionProvider locale={lang === 'ar' ? 'ar-LB-u-nu-latn' : 'en-GB'}>
+      <Routes />
+      <AuthDialog />
       <Toaster
         position="top-center"
         dir={dir}
@@ -86,9 +127,13 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <I18nProvider>
-        <AppStateProvider>
-          <Page />
-        </AppStateProvider>
+        <AuthProvider>
+          <EventsProvider>
+            <AppStateProvider>
+              <Shell />
+            </AppStateProvider>
+          </EventsProvider>
+        </AuthProvider>
       </I18nProvider>
     </MotionConfig>
   )

@@ -6,7 +6,8 @@ import { useI18n } from '../lib/i18n'
 import { useAppState } from '../lib/app-state'
 import { SectionHeading } from '../components/ui'
 import { StatusBadge } from '../components/StatusBadge'
-import { upcomingEvents, type FestivalEvent, type Season } from '../data/events'
+import type { FestivalEvent, Season } from '../data/events'
+import { useEvents } from '../lib/events-store'
 import { SEASON_ORDER, SEASON_THEME } from '../data/seasons'
 import { cn, dayAndMonth } from '../lib/utils'
 import { Snowflake, Lantern, Flower, Sun, Sparkle } from '../art/Stickers'
@@ -103,7 +104,7 @@ export function Events() {
   const { t } = useI18n()
   const { seasonFilter, setSeasonFilter } = useAppState()
   const [view, setView] = useState<'list' | 'calendar'>('list')
-  const all = upcomingEvents()
+  const all = useEvents().upcoming
   const list = seasonFilter === 'all' ? all : all.filter((e) => e.season === seasonFilter)
   const filters: Array<{ id: Season | 'all'; label: string }> = [
     { id: 'all', label: t.events.all },

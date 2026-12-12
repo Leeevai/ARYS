@@ -25,12 +25,25 @@ export interface FestivalEvent {
   highlights: LList
   tags: Array<'free' | 'kids' | 'food' | 'music' | 'night' | 'family'>
   vendors: 'open' | 'soon' | 'closed'
+  /** set when the festival comes from the API */
+  id?: number
+  published?: boolean
+  cover?: EventImage | null
+  images?: EventImage[]
+}
+
+export interface EventImage {
+  id: number
+  url: string
+  w?: number | null
+  h?: number | null
+  alt?: string
 }
 
 export const EVENTS = eventsData as FestivalEvent[]
 
-export function upcomingEvents(now = Date.now()) {
-  return EVENTS.filter((e) => new Date(e.end).getTime() >= now).sort(
+export function upcomingEvents(list: FestivalEvent[] = EVENTS, now = Date.now()) {
+  return list.filter((e) => new Date(e.end).getTime() >= now).sort(
     (a, b) => new Date(a.start).getTime() - new Date(b.start).getTime(),
   )
 }

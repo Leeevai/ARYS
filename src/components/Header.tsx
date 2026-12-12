@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Home, CalendarDays, Store, Baby, MessageCircleHeart } from 'lucide-react'
 import { PaintLogo } from './PaintLogo'
 import { BrandIcon } from './BrandIcon'
+import { AccountMenu } from './AccountMenu'
 import { useI18n } from '../lib/i18n'
 import { cn, scrollToId, whatsappUrl } from '../lib/utils'
 import { useActiveSection } from '../lib/hooks'
@@ -85,6 +86,7 @@ export function Header() {
               <BrandIcon name="whatsapp" className="size-[18px]" />
             </a>
             <LangToggle />
+            <AccountMenu />
             <button onClick={() => scrollToId('tents')} className="btn-pop hidden h-11 bg-pink px-5 text-[15px] text-white sm:inline-flex">
               {t.nav.bookTent}
             </button>
